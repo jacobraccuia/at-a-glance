@@ -1,0 +1,73 @@
+import { describe, it, expect } from "vitest";
+import { decidePublication } from "../src/lib/integrations/policy.js";
+import { quoteInSource } from "../src/lib/integrations/extraction.js";
+import { parseKrispWebhook } from "../src/lib/integrations/krisp/webhook.js";
+import sample from "./fixtures/krisp-webhook-sample.json";
+
+const basePolicy = {
+  processingAllowed: true,
+  publicationMode: "review" as const,
+  automaticPublish: false,
+  exclusionRules: {},
+  selection: {},
+  retentionDays: null,
+  allowSharedMeetings: false,
+};
+
+describe("publication policy", () => {
+  it("allows a useful contact action under review", () => {
+    const preview = decidePublication(
+      {
+        title: "Contact Blackstone",
+        nextStep: "Contact Blackstone",
+        contact: "Blackstone",
+        group: "my_actions",
+        ownershipConfidence: "explicit",
+      },
+      basePolicy
+    );
+    expect(preview.title).toBe("Contact Blackstone");
+    expect(preview.outcome).toBe("review");
+  });
+
+  it("holds a confidential acquisition title instead of publishing a generic substitute", () => {
+    const preview = decidePublication(
+      {
+        title: "Prepare acquisition offer for Blackstone",
+        nextStep: "Prepare acquisition offer for Blackstone",
+        contact: "Blackstone",
+        group: "my_actions",
+        ownershipConfidence: "explicit",
+      },
+      { ...basePolicy, publicationMode: "automatic", automaticPublish: true }
+    );
+    expect(preview.outcome).toBe("review");
+    expect(preview.reason).toMatch(/restricted|cannot be published/i);
+  });
+
+  it("keeps waiting items restricted", () => {
+    const preview = decidePublication(
+      {
+        title: "Justin will send the deck",
+        nextStep: "Wait for Justin",
+        contact: "Justin",
+        group: "waiting",
+        ownershipConfidence: "explicit",
+      },
+      { ...basePolicy, publicationMode: "automatic", automaticPublish: true }
+    );
+    expect(preview.outcome).toBe("keep_restricted");
+  });
+
+  it("requires evidence quotes to appear in the source", () => {
+    expect(quoteInSource("I will contact Blackstone tomorrow.", "Hello. I will contact Blackstone tomorrow.")).toBe(true);
+    expect(quoteInSource("secret deal terms", "Hello. I will contact Blackstone tomorrow.")).toBe(false);
+  });
+
+  it("parses the sanitized Krisp webhook sample", () => {
+    const event = parseKrispWebhook(sample);
+    expect(event?.providerEventId).toBe("evt_sample_001");
+    expect(event?.providerObjectId).toBe("019a4988d3f4755ea05e0ad1c5a1eaea");
+    expect(parseKrispWebhook({ hello: "world" })).toBeNull();
+  });
+});

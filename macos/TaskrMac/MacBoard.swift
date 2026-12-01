@@ -1,0 +1,599 @@
+import SwiftUI
+
+struct MacBoard: View {
+    @EnvironmentObject private var model: MacModel
+    @Environment(\.macColors) private var palette
+    @AppStorage("taskr.mac.doneOpen") private var doneOpen = true
+    @State private var draft = ""
+    @State private var searchOpen = false
+    @State private var filtersOpen = false
+    @State private var detail: MacTask?
+    @State private var wide = false
+    @State private var accountOpen = false
+    @State private var recentOpen = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let sideBySide = geo.size.width >= 820
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    header
+                    list
+                    capture
+                }
+                .frame(maxWidth: sideBySide && detail != nil ? 480 : .infinity, maxHeight: .infinity)
+                if sideBySide, let task = detail {
+                    Divider()
+                    MacDetail(task: task) { detail = nil }
+                        .environmentObject(model)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .onAppear { wide = sideBySide }
+            .onChange(of: sideBySide) { _, on in wide = on }
+        }
+        .sheet(item: Binding(
+            get: { wide ? nil : detail },
+            set: { detail = $0 }
+        )) { task in
+            MacDetail(task: task) { detail = nil }
+                .environmentObject(model)
+                .frame(width: 480, height: 640)
+        }
+        .sheet(isPresented: $accountOpen) {
+            MacAccount()
+                .environmentObject(model)
+        }
+        .sheet(isPresented: $recentOpen) {
+            MacRecentSheet()
+                .environmentObject(model)
+        }
+        .sheet(isPresented: $model.talkOpen) {
+            MacTalk()
+                .environmentObject(model)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Taskr")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(palette.ink)
+                Spacer()
+                icon("clock.arrow.circlepath", "Recent") { recentOpen = true }
+                icon("magnifyingglass", "Search", on: searchOpen || !model.search.isEmpty) { searchOpen.toggle() }
+                icon("slider.horizontal.3", "Filters", on: filtersOpen || filtersOn) { filtersOpen.toggle() }
+                icon("person.circle", "Account") { accountOpen = true }
+                icon("mic.fill", "Talk") { model.talkOpen = true }
+            }
+            HStack {
+                Menu {
+                    ForEach(SideList.allCases) { item in
+                        Button(item.label) { model.list = item }
+                    }
+                } label: {
+                    menuLabel(model.list.label)
+                }
+                Spacer()
+                Menu {
+                    Button("All buckets") { model.bucketSpot = "" }
+                    ForEach(openBuckets) { bucket in
+                        Button { model.bucketSpot = bucket.id } label: {
+                            if let dot = Color(hex: bucket.color) {
+                                Label(bucket.name, systemImage: "circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(dot, palette.ink)
+                            } else {
+                                Text(bucket.name)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Archive") { model.bucketSpot = "__archive" }
+                } label: {
+                    menuLabel(bucketLabel, dot: selectedBucketColor)
+                }
+            }
+            .onChange(of: model.list) { _, _ in Task { await model.reload() } }
+            .onChange(of: model.bucketSpot) { _, _ in Task { await model.reload() } }
+            if searchOpen || !model.search.isEmpty {
+                TextField("Search...", text: $model.search)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await model.reload() } }
+                    .onChange(of: model.search) { _, _ in Task { await model.reload() } }
+            }
+            if filtersOpen {
+                filters
+            }
+            if let error = model.error {
+                Text(error).font(.caption).foregroundStyle(palette.danger)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    private var filters: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.list == .all {
+                Picker("Status", selection: $model.statusFilter) {
+                    Text("Open").tag("")
+                    Text("Captured").tag("captured")
+                    Text("Active").tag("active")
+                    Text("Completed").tag("completed")
+                    Text("Dropped").tag("dropped")
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: model.statusFilter) { _, _ in Task { await model.reload() } }
+            }
+            HStack {
+                chip(model.hideWork ? "Work hidden" : "Hide work", on: model.hideWork) {
+                    model.setHideWork(!model.hideWork)
+                }
+                chip(model.hideFinished ? "Finished hidden" : "Hide finished", on: model.hideFinished) {
+                    model.setHideFinished(!model.hideFinished)
+                }
+            }
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                if model.bucketSpot == "__archive" {
+                    archiveRows
+                } else if model.list == .today {
+                    todayRows
+                } else if model.list == .all {
+                    everythingRows
+                } else {
+                    horizonRows
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var todayRows: some View {
+        if pending.isEmpty && pendingOccurrences.isEmpty && tomorrowPending.isEmpty && doneHere.isEmpty {
+            Text("Nothing for today.")
+                .foregroundStyle(palette.muted)
+                .padding(.top, 8)
+        }
+        ForEach(pending) { task in
+            taskRow(task, place: .today)
+        }
+        ForEach(pendingOccurrences) { item in
+            occurrenceRow(item)
+        }
+        if !tomorrowPending.isEmpty || !tomorrowOccurrences.isEmpty {
+            Text("Tomorrow")
+                .font(.headline)
+                .foregroundStyle(palette.ink)
+                .padding(.top, 8)
+            ForEach(tomorrowPending) { task in
+                taskRow(task, place: .tomorrow)
+            }
+            ForEach(tomorrowOccurrences) { item in
+                occurrenceRow(item)
+            }
+        }
+        doneBucket
+    }
+
+    @ViewBuilder
+    private var everythingRows: some View {
+        let stacks = horizonStacks
+        if stacks.allSatisfy({ $0.1.isEmpty }) && pendingOccurrences.isEmpty {
+            Text("Nothing here.")
+                .foregroundStyle(palette.muted)
+                .padding(.top, 8)
+        }
+        ForEach(Array(stacks.enumerated()), id: \.element.0.id) { index, stack in
+            if !stack.1.isEmpty || stack.0 == .tomorrow {
+                Text(stack.0.label)
+                    .font(.headline)
+                    .foregroundStyle(palette.ink)
+                    .padding(.top, index == 0 ? 4 : 12)
+                ForEach(stack.1) { task in
+                    taskRow(task, place: stack.0)
+                }
+            }
+        }
+        doneBucket
+    }
+
+    @ViewBuilder
+    private var horizonRows: some View {
+        if pending.isEmpty && pendingOccurrences.isEmpty && doneHere.isEmpty {
+            Text("Nothing here.")
+                .foregroundStyle(palette.muted)
+                .padding(.top, 8)
+        }
+        ForEach(pending) { task in
+            taskRow(task, place: Horizon(rawValue: model.list.rawValue) ?? .later)
+        }
+        ForEach(pendingOccurrences) { item in
+            occurrenceRow(item)
+        }
+        doneBucket
+    }
+
+    @ViewBuilder
+    private var archiveRows: some View {
+        if model.archived.isEmpty {
+            Text("Nothing archived.")
+                .foregroundStyle(palette.muted)
+                .padding(.top, 8)
+        }
+        ForEach(model.archived) { task in
+            HStack {
+                Text(task.title)
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(2)
+                Spacer()
+                Button("Put back") { Task { await model.reopen(task.id) } }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+            }
+            .padding(10)
+            .background(palette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
+        }
+    }
+
+    @ViewBuilder
+    private var doneBucket: some View {
+        if !model.hideFinished, !doneHere.isEmpty || !doneOccurrences.isEmpty {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { doneOpen.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.success)
+                        Text("Done").font(.headline).foregroundStyle(palette.ink)
+                        Text("\(doneHere.count + doneOccurrences.count)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.muted)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .rotationEffect(.degrees(doneOpen ? 0 : -90))
+                            .foregroundStyle(palette.muted)
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+                if doneOpen {
+                    ForEach(doneHere) { task in
+                        taskRow(task, place: model.list == .today ? .today : place(of: task))
+                    }
+                    ForEach(doneOccurrences) { item in
+                        occurrenceRow(item)
+                    }
+                }
+        }
+    }
+
+    private func taskRow(_ task: MacTask, place: Horizon) -> some View {
+        MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed") {
+            Task { await model.toggle(task) }
+        } open: {
+            detail = task
+        }
+        .contextMenu {
+            if task.status != "completed" {
+                Button("Today") { Task { await model.move(task, horizon: "today", label: "Today") } }
+                Button("Tomorrow") { Task { await model.move(task, horizon: "tomorrow", label: "Tomorrow") } }
+                Button("Upcoming") { Task { await model.move(task, horizon: "nextWeek", label: "Upcoming") } }
+                Button("Later") { Task { await model.move(task, horizon: "later", label: "Later") } }
+                Divider()
+                Button("Archive") { Task { await model.archive(task) } }
+                Button("Delete", role: .destructive) { Task { await model.drop(task) } }
+            }
+        }
+        .id(task.id + place.rawValue)
+    }
+
+    private func occurrenceRow(_ item: MacOccurrence) -> some View {
+        MacTaskLine(
+            task: item.task ?? MacTask(id: item.taskId, title: "Task", status: item.status),
+            zone: model.user?.timezone,
+            done: item.status == "completed"
+        ) {
+            Task { await model.toggle(item) }
+        } open: {
+            if let task = item.task { detail = task }
+        }
+    }
+
+    private var capture: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Add a task...", text: $draft)
+                    .textFieldStyle(.plain)
+                    .onSubmit { Task { await send() } }
+                Button {
+                    Task { await send() }
+                } label: {
+                    Image(systemName: "arrow.right")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .background(palette.accent)
+                        .foregroundStyle(.white)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(8)
+            .background(palette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
+            if let note = model.note {
+                Text(note).font(.caption).foregroundStyle(palette.muted)
+            }
+        }
+        .padding(12)
+        .background(palette.bg)
+    }
+
+    private func send() async {
+        let text = draft
+        draft = ""
+        await model.capture(text)
+        if model.error != nil { draft = text }
+    }
+
+    private var openBuckets: [MacBucket] {
+        model.buckets.filter { $0.archivedAt == nil }.sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    private var bucketLabel: String {
+        if model.bucketSpot == "__archive" { return "Archive" }
+        if model.bucketSpot.isEmpty { return "All buckets" }
+        return openBuckets.first { $0.id == model.bucketSpot }?.name ?? "All buckets"
+    }
+
+    private var selectedBucketColor: Color? {
+        guard model.bucketSpot != "__archive" else { return nil }
+        return Color(hex: openBuckets.first { $0.id == model.bucketSpot }?.color)
+    }
+
+    private var filtersOn: Bool {
+        model.hideWork || model.hideFinished || !model.statusFilter.isEmpty
+    }
+
+    private var pending: [MacTask] {
+        let open = model.statusFilter == "completed" ? model.tasks : model.tasks.filter { $0.status != "completed" }
+        let listed = model.list == .today ? open.filter { $0.status == "active" } : open
+        return listed.filter { inSpot($0.bucketId) }
+    }
+
+    private var pendingOccurrences: [MacOccurrence] {
+        model.occurrences.filter { item in
+            inSpot(item.task?.bucketId) && item.status != "completed"
+        }
+    }
+
+    private var tomorrowPending: [MacTask] {
+        model.tomorrowTasks.filter { $0.status == "active" && inSpot($0.bucketId) }
+    }
+
+    private var tomorrowOccurrences: [MacOccurrence] {
+        model.tomorrowOccurrences.filter { $0.status == "pending" && inSpot($0.task?.bucketId) }
+    }
+
+    private var doneHere: [MacTask] {
+        guard model.statusFilter != "completed" else { return [] }
+        return model.finished.filter { task in
+            guard inSpot(task.bucketId), task.status == "completed" else { return false }
+            if !model.search.isEmpty, !task.title.localizedCaseInsensitiveContains(model.search) { return false }
+            if model.list == .all { return true }
+            return place(of: task).rawValue == model.list.rawValue
+        }
+        .sorted { ($0.completedAt ?? "") > ($1.completedAt ?? "") }
+    }
+
+    private var doneOccurrences: [MacOccurrence] {
+        guard model.statusFilter != "completed" else { return [] }
+        return model.occurrences.filter { $0.status == "completed" && inSpot($0.task?.bucketId) }
+    }
+
+    private var horizonStacks: [(Horizon, [MacTask])] {
+        Horizon.allCases.map { horizon in
+            (horizon, pending.filter { place(of: $0) == horizon })
+        }
+    }
+
+    private func inSpot(_ bucketId: String?) -> Bool {
+        if model.hideWork, let bucketId, let bucket = model.buckets.first(where: { $0.id == bucketId }),
+           bucket.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "work" {
+            return false
+        }
+        if model.bucketSpot.isEmpty || model.bucketSpot == "__archive" { return true }
+        return bucketId == model.bucketSpot
+    }
+
+    private func place(of task: MacTask) -> Horizon {
+        let raw = task.attentionDate ?? task.hardDeadline
+        guard let raw, let instant = ISO.date(raw) else { return .later }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: model.user?.timezone ?? "") ?? .current
+        let day = cal.startOfDay(for: instant)
+        let today = cal.startOfDay(for: Date())
+        if day < today { return .later }
+        if day == today { return .today }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: today), day == tomorrow { return .tomorrow }
+        guard let upcomingStart = cal.date(byAdding: .day, value: 2, to: today) else { return .later }
+        let weekday = cal.component(.weekday, from: today)
+        let thisWeekStart = cal.date(byAdding: .day, value: -(weekday - 1), to: today) ?? today
+        let upcomingEnd = cal.date(byAdding: .day, value: 13, to: thisWeekStart) ?? upcomingStart
+        if day >= cal.startOfDay(for: upcomingStart) && day <= cal.startOfDay(for: upcomingEnd) { return .nextWeek }
+        return .later
+    }
+
+    private func menuLabel(_ title: String, dot: Color? = nil) -> some View {
+        HStack(spacing: 4) {
+            if let dot {
+                Circle().fill(dot).frame(width: 8, height: 8)
+            }
+            Text(title).font(.headline).lineLimit(1)
+            Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(palette.ink)
+    }
+
+    private func icon(_ symbol: String, _ help: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .frame(width: 28, height: 28)
+                .foregroundStyle(on ? palette.accent : palette.ink)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(on ? palette.accent : palette.surface)
+                .foregroundStyle(on ? Color.white : palette.ink)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(palette.border))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct MacTaskLine: View {
+    @Environment(\.macColors) private var palette
+    let task: MacTask
+    let zone: String?
+    let done: Bool
+    let toggle: () -> Void
+    let open: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button(action: toggle) {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(done ? palette.success : palette.muted)
+            }
+            .buttonStyle(.plain)
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(task.title)
+                        .font(.body)
+                        .foregroundStyle(palette.ink)
+                        .strikethrough(done)
+                        .multilineTextAlignment(.leading)
+                    if hasMeta { meta }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
+    }
+
+    private var hasMeta: Bool {
+        task.bucket != nil || task.importance == "high" || task.effort != nil || task.estimateMinutes != nil
+            || task.attentionDate != nil || task.hardDeadline != nil
+            || !(task.waitingOn ?? "").isEmpty || !(task.notes ?? "").isEmpty
+    }
+
+    private var meta: some View {
+        HStack(spacing: 6) {
+            if task.importance == "high" { pill("Important") }
+            if let effort = task.effort { pill("\(effort.capitalized) effort") }
+            if let label = whenLabel { pill(label) }
+            if let wait = task.waitingOn, !wait.isEmpty { pill("Waiting: \(wait)") }
+            if let minutes = task.estimateMinutes { pill("~\(minutes)m") }
+            if done, let span = ISO.doneIn(from: task.createdAt, to: task.completedAt) { pill(span) }
+            if let bucket = task.bucket, !bucket.name.isEmpty { bucketPill(bucket) }
+            if let notes = task.notes, !notes.isEmpty { pill("Has notes") }
+        }
+        .font(.caption2)
+    }
+
+    private var whenLabel: String? {
+        let scheduled = task.attentionDate.flatMap(ISO.date)
+        let deadline = task.hardDeadline.flatMap(ISO.date)
+        guard let date = scheduled ?? deadline else { return nil }
+        let time = MacDay.isDateOnly(date, zone: zone) ? nil : date
+        let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let text = time == nil ? day : "\(day) \(date.formatted(date: .omitted, time: .shortened))"
+        return scheduled == nil ? "Due \(text)" : text
+    }
+
+    private func pill(_ text: String) -> some View {
+        Text(text)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(palette.border.opacity(0.45))
+            .clipShape(Capsule())
+            .foregroundStyle(palette.muted)
+    }
+
+    private func bucketPill(_ bucket: MacBucket) -> some View {
+        let chip = MacColors.chip(hex: bucket.color)
+        return Text(bucket.name)
+            .foregroundStyle(chip?.ink ?? palette.muted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(chip?.fill ?? palette.border.opacity(0.45))
+            .clipShape(Capsule())
+    }
+}
+
+enum MacDay {
+    static func isDateOnly(_ date: Date, zone: String?) -> Bool {
+        var calendars = [Calendar.current]
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        calendars.append(utc)
+        if let zone, let timeZone = TimeZone(identifier: zone) {
+            var account = Calendar(identifier: .gregorian)
+            account.timeZone = timeZone
+            calendars.append(account)
+        }
+        return calendars.contains { calendar in
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            return parts.hour == 0 && parts.minute == 0
+        }
+    }
+
+    static func phrase(_ date: Date, time: Date?) -> String {
+        let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+        guard let time else { return day }
+        return "\(day) · \(time.formatted(date: .omitted, time: .shortened))"
+    }
+
+    static func combine(day: Date, time: Date?) -> Date {
+        var parts = Calendar.current.dateComponents([.year, .month, .day], from: day)
+        if let time {
+            let clock = Calendar.current.dateComponents([.hour, .minute], from: time)
+            parts.hour = clock.hour
+            parts.minute = clock.minute
+        } else {
+            parts.hour = 0
+            parts.minute = 0
+        }
+        return Calendar.current.date(from: parts) ?? day
+    }
+}

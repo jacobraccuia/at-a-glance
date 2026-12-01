@@ -4,6 +4,50 @@ import { z } from "zod";
 import { prisma } from "../db/client.js";
 import { createGuestUser, publicUser } from "../lib/guest.js";
 import { ensureDefaultBucket } from "../lib/defaultBucket.js";
+import { GoogleAuthError, signInWithGoogle, verifyGoogleIdToken } from "../lib/googleAccount.js";
+
+const looks = ["auto", "clear", "warm", "dusk"] as const;
+const homes = ["all", "today"] as const;
+
+type Prefs = {
+  timezone: string;
+  personalityId: string;
+  assistantFocus: string;
+  look: string;
+  home: string;
+  hideWork: boolean;
+  hideFinished: boolean;
+  winMinutes: number;
+  boardSet: boolean;
+};
+
+function authBody(
+  user: { id: string; email: string; displayName: string },
+  prefs: Prefs | null,
+) {
+  const focus = prefs?.assistantFocus === "chat" || prefs?.assistantFocus === "both" ? prefs.assistantFocus : "task";
+  const win = prefs?.winMinutes;
+  return {
+    ...publicUser(user, prefs?.timezone ?? "UTC"),
+    personalityId: prefs?.personalityId ?? "puck",
+    assistantFocus: focus,
+    look: looks.includes(prefs?.look as (typeof looks)[number]) ? prefs!.look : "auto",
+    home: homes.includes(prefs?.home as (typeof homes)[number]) ? prefs!.home : "all",
+    hideWork: prefs?.hideWork ?? false,
+    hideFinished: prefs?.hideFinished ?? false,
+    winMinutes: win === 15 || win === 45 || win === 30 ? win : 30,
+    boardSet: prefs?.boardSet ?? false,
+  };
+}
+
+async function authBodyFor(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { preferences: true },
+  });
+  if (!user) return null;
+  return authBody(user, user.preferences);
+}
 
 export const authRouter = Router();
 
@@ -38,7 +82,8 @@ authRouter.post("/register", async (req, res) => {
 
   req.session.userId = user.id;
   await ensureDefaultBucket(user.id);
-  return res.status(201).json(publicUser(user, timezone));
+  const body = await authBodyFor(user.id);
+  return res.status(201).json(body);
 });
 
 const loginSchema = z.object({
@@ -57,7 +102,7 @@ authRouter.post("/login", async (req, res) => {
     where: { email },
     include: { preferences: true },
   });
-  if (!user) {
+  if (!user?.passwordHash) {
     return res.status(401).json({ error: "Invalid credentials" });
   }
   const valid = await bcrypt.compare(password, user.passwordHash);
@@ -66,7 +111,7 @@ authRouter.post("/login", async (req, res) => {
   }
 
   req.session.userId = user.id;
-  return res.json(publicUser(user, user.preferences?.timezone ?? "UTC"));
+  return res.json(await authBodyFor(user.id));
 });
 
 const guestSchema = z.object({
@@ -81,7 +126,30 @@ authRouter.post("/guest", async (req, res) => {
   }
   const user = await createGuestUser(parsed.data.timezone);
   req.session.userId = user.id;
-  return res.status(201).json(publicUser(user, parsed.data.timezone));
+  return res.status(201).json(await authBodyFor(user.id));
+});
+
+const googleSchema = z.object({
+  idToken: z.string().min(1),
+  timezone: z.string().min(1).max(100).default("UTC"),
+});
+
+authRouter.post("/google", async (req, res) => {
+  const parsed = googleSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.flatten() });
+  }
+  try {
+    const profile = await verifyGoogleIdToken(parsed.data.idToken);
+    const user = await signInWithGoogle(profile, parsed.data.timezone);
+    req.session.userId = user.id;
+    return res.json(await authBodyFor(user.id));
+  } catch (err) {
+    if (err instanceof GoogleAuthError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    return res.status(401).json({ error: "Google sign-in failed" });
+  }
 });
 
 authRouter.post("/logout", (req, res) => {
@@ -101,11 +169,32 @@ authRouter.get("/me", async (req, res) => {
   if (!user) {
     return res.status(401).json({ error: "Not authenticated" });
   }
-  return res.json({
-    ...publicUser(user, user.preferences?.timezone ?? "UTC"),
-    personalityId: user.preferences?.personalityId ?? "puck",
-    assistantFocus: user.preferences?.assistantFocus === "chat" || user.preferences?.assistantFocus === "both"
-      ? user.preferences.assistantFocus
-      : "task",
+  return res.json(authBody(user, user.preferences));
+});
+
+const boardSchema = z.object({
+  look: z.enum(looks),
+  home: z.enum(homes),
+  hideWork: z.boolean(),
+  hideFinished: z.boolean(),
+  winMinutes: z.union([z.literal(15), z.literal(30), z.literal(45)]),
+  boardSet: z.literal(true),
+});
+
+authRouter.patch("/preferences", async (req, res) => {
+  if (!req.session.userId) {
+    return res.status(401).json({ error: "Not authenticated" });
+  }
+  const parsed = boardSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.flatten() });
+  }
+  const userId = req.session.userId;
+  const data = parsed.data;
+  await prisma.userPreferences.upsert({
+    where: { userId },
+    update: data,
+    create: { userId, ...data },
   });
+  return res.json(await authBodyFor(userId));
 });

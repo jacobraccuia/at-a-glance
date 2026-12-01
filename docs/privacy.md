@@ -16,6 +16,18 @@
   excludes it. `.env.example` documents required vars with placeholder
   values.
 
+## Integrations (Krisp)
+- Krisp API keys are encrypted at rest with `INTEGRATION_CREDENTIAL_KEY`.
+  Webhook secrets are stored as hashes. Disconnect deletes both and stops jobs.
+- Eligible meeting text is sent to the configured OpenAI model for extraction
+  only when processing permission is on. Full transcripts are not retained.
+- Published tasks contain approved fields only. Evidence stays on the meeting
+  review record. Planning AI may use published task titles; it does not receive
+  transcripts in this release.
+- “Not used for training” is not the same as “not retained.” Check the
+  provider’s current terms before enabling live mode.
+- Host database backups can outlive an in-app delete.
+
 ## Carried forward for later phases (not yet implemented, documented so they aren't forgotten)
 - OAuth tokens (calendar, email) encrypted at rest, least-privilege scopes,
   explicit revocation UI, and deletion on disconnect.

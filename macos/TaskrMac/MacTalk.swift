@@ -1,0 +1,192 @@
+import SwiftUI
+
+struct MacTalk: View {
+    @EnvironmentObject private var model: MacModel
+    @Environment(\.macColors) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @State private var messages: [MacChat] = []
+    @State private var conversationId: String?
+    @State private var draft = ""
+    @State private var sending = false
+    @State private var error: String?
+    @State private var name = "Puck"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Image(systemName: "sparkles").foregroundStyle(palette.accent)
+                Text(name).font(.headline)
+                Spacer()
+                Button("New") { Task { await newChat() } }
+                Button("Close") { dismiss() }
+            }
+            .padding(16)
+            Text("Same assistant as the phone. Voice stays on the phone.")
+                .font(.caption)
+                .foregroundStyle(palette.muted)
+                .padding(.horizontal, 16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(messages) { message in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(message.role == "user" ? "You" : name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.muted)
+                            Text(message.content)
+                                .foregroundStyle(palette.ink)
+                            if let actions = message.actions {
+                                ForEach(actions) { action in
+                                    HStack {
+                                        Text(action.summary).font(.caption).foregroundStyle(palette.muted)
+                                        if let undo = action.undo {
+                                            Button("Undo") { Task { await undoAction(undo) } }
+                                                .font(.caption)
+                                                .buttonStyle(.plain)
+                                                .foregroundStyle(palette.accent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(message.role == "user" ? palette.surface : palette.bg)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    if let error {
+                        Text(error).font(.caption).foregroundStyle(palette.danger)
+                    }
+                }
+                .padding(16)
+            }
+            HStack {
+                TextField("Ask Taskr...", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await send() } }
+                Button(sending ? "…" : "Send") { Task { await send() } }
+                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(16)
+        }
+        .frame(width: 440, height: 520)
+        .background(palette.bg)
+        .task { await load() }
+    }
+
+    private func load() async {
+        struct Me: Decodable { let personalityId: String? }
+        struct Person: Decodable { let id: String; let name: String }
+        if let conversation: MacConversation = try? await model.api.get("assistant/conversation") {
+            conversationId = conversation.id
+            messages = conversation.messages.map {
+                MacChat(id: $0.id, role: $0.role, content: $0.content, actions: $0.actions)
+            }
+        }
+        let people: [Person] = (try? await model.api.get("assistant/personalities")) ?? []
+        let me: Me? = try? await model.api.get("auth/me")
+        if let id = me?.personalityId, let match = people.first(where: { $0.id == id }) {
+            name = match.name
+        }
+    }
+
+    private func send() async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sending else { return }
+        sending = true
+        draft = ""
+        error = nil
+        messages.append(MacChat(id: "temp-\(UUID().uuidString)", role: "user", content: text, actions: nil))
+        struct Body: Encodable { let text: String; let conversationId: String? }
+        do {
+            let reply: MacReply = try await model.api.post(
+                "assistant/message",
+                body: Body(text: text, conversationId: conversationId)
+            )
+            conversationId = reply.conversationId
+            messages.removeAll { $0.id.hasPrefix("temp-") }
+            messages.append(MacChat(id: UUID().uuidString, role: "user", content: text, actions: nil))
+            messages.append(MacChat(id: reply.message.id, role: "assistant", content: reply.message.content, actions: reply.executed))
+            await model.reload()
+        } catch {
+            messages.removeAll { $0.id.hasPrefix("temp-") }
+            self.error = error.localizedDescription
+            draft = text
+        }
+        sending = false
+    }
+
+    private func newChat() async {
+        struct Body: Encodable { let note: String? }
+        if let created: MacConversation = try? await model.api.post("assistant/conversation/new", body: Body(note: nil)) {
+            conversationId = created.id
+            messages = []
+        }
+    }
+
+    private func undoAction(_ item: MacUndo) async {
+        struct Body: Encodable { let kind: String; let taskId: String }
+        try? await model.api.postVoid("assistant/undo", body: Body(kind: item.kind, taskId: item.taskId))
+        messages.append(MacChat(id: UUID().uuidString, role: "assistant", content: "Undone.", actions: nil))
+        await model.reload()
+    }
+}
+
+struct MacChat: Identifiable {
+    let id: String
+    let role: String
+    let content: String
+    var actions: [MacAction]?
+}
+
+struct MacAction: Decodable, Identifiable {
+    var id: String { "\(type)-\(taskId ?? summary)" }
+    let type: String
+    let ok: Bool
+    let summary: String
+    let taskId: String?
+    let undo: MacUndo?
+
+    private enum CodingKeys: String, CodingKey { case type, ok, summary, taskId, undo }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? "none"
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        taskId = try c.decodeIfPresent(String.self, forKey: .taskId)
+        undo = try c.decodeIfPresent(MacUndo.self, forKey: .undo)
+    }
+}
+
+struct MacUndo: Decodable {
+    let kind: String
+    let taskId: String
+}
+
+struct MacConversation: Decodable {
+    let id: String
+    let messages: [Stored]
+
+    struct Stored: Decodable, Identifiable {
+        let id: String
+        let role: String
+        let content: String
+        let actions: [MacAction]?
+
+        private enum CodingKeys: String, CodingKey { case id, role, content, actions }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            role = try c.decode(String.self, forKey: .role)
+            content = try c.decode(String.self, forKey: .content)
+            actions = try? c.decode([MacAction].self, forKey: .actions)
+        }
+    }
+}
+
+struct MacReply: Decodable {
+    let conversationId: String
+    let message: MacConversation.Stored
+    let executed: [MacAction]
+}

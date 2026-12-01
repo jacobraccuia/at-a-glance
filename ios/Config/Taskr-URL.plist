@@ -27,6 +27,8 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>GIDClientID</key>
+	<string>856078218533-31h8lur4e5hljke5hmuovcls6pr14j0m.apps.googleusercontent.com</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -35,6 +37,14 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>taskr</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>google</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.856078218533-31h8lur4e5hljke5hmuovcls6pr14j0m</string>
 			</array>
 		</dict>
 	</array>

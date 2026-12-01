@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Taskr</title>
+    <link>https://server-production-1374.up.railway.app/desktop/appcast.xml</link>
+    <description>Taskr for Mac</description>
+    <item>
+      <title>Version 0.2</title>
+      <sparkle:version>2</sparkle:version>
+      <sparkle:shortVersionString>0.2</sparkle:shortVersionString>
+      <pubDate>Mon, 01 Dec 2026 06:15:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

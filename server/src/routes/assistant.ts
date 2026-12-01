@@ -95,6 +95,7 @@ assistantRouter.post("/message", async (req, res) => {
   const home = await ensureDefaultBucket(userId);
   const buckets = await prisma.bucket.findMany({ where: { userId, archivedAt: null } });
   const lessons = await listBucketLessons(userId);
+  // Task rows only. Candidate evidence and transcripts are never loaded here.
   const openTasks = await prisma.task.findMany({
     where: { userId, status: { in: ["captured", "active", "completed"] } },
     orderBy: { updatedAt: "desc" },

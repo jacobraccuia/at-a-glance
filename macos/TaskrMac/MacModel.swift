@@ -1,0 +1,519 @@
+import Foundation
+
+struct MacUser: Decodable {
+    let id: String
+    let email: String
+    let displayName: String
+    let timezone: String?
+    let isGuest: Bool?
+    let personalityId: String?
+    let assistantFocus: String?
+    let look: String?
+    let home: String?
+    let hideWork: Bool?
+    let hideFinished: Bool?
+    let winMinutes: Int?
+    let boardSet: Bool?
+}
+
+struct MacBucket: Decodable, Identifiable, Hashable {
+    let id: String
+    var name: String
+    var color: String?
+    var sortOrder: Int
+    var isDefault: Bool
+    var archivedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, color, sortOrder, isDefault, archivedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        color = try c.decodeIfPresent(String.self, forKey: .color)
+        sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
+        isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+        archivedAt = try c.decodeIfPresent(String.self, forKey: .archivedAt)
+    }
+}
+
+struct MacTask: Decodable, Identifiable {
+    let id: String
+    var title: String
+    var notes: String?
+    var status: String
+    var bucketId: String?
+    var bucket: MacBucket?
+    var attentionDate: String?
+    var hardDeadline: String?
+    var estimateMinutes: Int?
+    var importance: String?
+    var effort: String?
+    var waitingOn: String?
+    var completedAt: String?
+    var createdAt: String?
+
+    init(id: String, title: String, status: String) {
+        self.id = id
+        self.title = title
+        self.notes = nil
+        self.status = status
+        self.bucketId = nil
+        self.bucket = nil
+        self.attentionDate = nil
+        self.hardDeadline = nil
+        self.estimateMinutes = nil
+        self.importance = nil
+        self.effort = nil
+        self.waitingOn = nil
+        self.completedAt = nil
+        self.createdAt = nil
+    }
+}
+
+struct MacOccurrence: Decodable, Identifiable {
+    let id: String
+    let taskId: String
+    var status: String
+    var task: MacTask?
+}
+
+struct TodayPayload: Decodable {
+    let tasks: [MacTask]
+    let occurrences: [MacOccurrence]
+}
+
+enum SideList: String, CaseIterable, Identifiable {
+    case today, tomorrow, nextWeek, later, all
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .today: return "Today"
+        case .tomorrow: return "Tomorrow"
+        case .nextWeek: return "Upcoming"
+        case .later: return "Later"
+        case .all: return "Everything"
+        }
+    }
+}
+
+enum Horizon: String, CaseIterable, Identifiable {
+    case today, tomorrow, nextWeek, later
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .today: return "Today"
+        case .tomorrow: return "Tomorrow"
+        case .nextWeek: return "Upcoming"
+        case .later: return "Later"
+        }
+    }
+}
+
+@MainActor
+final class MacModel: ObservableObject {
+    let api = MacAPI()
+    @Published var user: MacUser?
+    @Published var booting = true
+    @Published var list: SideList = .all
+    /// "" is every open bucket. "__archive" is the archive list.
+    @Published var bucketSpot = ""
+    @Published var search = ""
+    @Published var statusFilter = ""
+    @Published var hideWork = false
+    @Published var hideFinished = false
+    @Published var look = UserDefaults.standard.string(forKey: "taskr.palette") ?? "auto"
+    @Published var home = UserDefaults.standard.string(forKey: "taskr.home") ?? "all"
+    private var winMinutes = 30
+    private var applyingBoard = false
+    private var appliedHome = false
+    private var boardPush: Task<Void, Never>?
+    @Published var buckets: [MacBucket] = []
+    @Published var tasks: [MacTask] = []
+    @Published var occurrences: [MacOccurrence] = []
+    @Published var tomorrowTasks: [MacTask] = []
+    @Published var tomorrowOccurrences: [MacOccurrence] = []
+    @Published var finished: [MacTask] = []
+    @Published var archived: [MacTask] = []
+    @Published var openCount: Int?
+    @Published var error: String?
+    @Published var note: String?
+    @Published var talkOpen = false
+
+    func restore() async {
+        hideWork = UserDefaults.standard.bool(forKey: "taskr.hideWork")
+        hideFinished = UserDefaults.standard.bool(forKey: "taskr.hideFinished")
+        if user == nil {
+            user = try? await api.get("auth/me")
+        }
+        adoptBoard()
+        booting = false
+        if user != nil { await reload() }
+    }
+
+    func login(email: String, password: String) async throws {
+        user = try await api.post("auth/login", body: ["email": email, "password": password])
+        adoptBoard()
+        await reload()
+    }
+
+    func register(email: String, password: String, displayName: String) async throws {
+        user = try await api.post("auth/register", body: [
+            "email": email,
+            "password": password,
+            "displayName": displayName,
+            "timezone": TimeZone.current.identifier,
+        ])
+        adoptBoard()
+        await reload()
+    }
+
+    func loginWithGoogle(idToken: String) async throws {
+        user = try await api.post("auth/google", body: [
+            "idToken": idToken,
+            "timezone": TimeZone.current.identifier,
+        ])
+        adoptBoard()
+        await reload()
+    }
+
+    func guest() async throws {
+        user = try await api.post("auth/guest", body: ["timezone": TimeZone.current.identifier])
+        adoptBoard()
+        await reload()
+    }
+
+    func logout() async {
+        try? await api.discard("auth/logout")
+        HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
+        GlanceStore.clear()
+        user = nil
+        tasks = []
+        occurrences = []
+        tomorrowTasks = []
+        tomorrowOccurrences = []
+        finished = []
+        archived = []
+        buckets = []
+        openCount = nil
+        note = nil
+        talkOpen = false
+    }
+
+    func setHideWork(_ on: Bool) {
+        hideWork = on
+        UserDefaults.standard.set(on, forKey: "taskr.hideWork")
+        guard !applyingBoard else { return }
+        scheduleBoardPush()
+    }
+
+    func setHideFinished(_ on: Bool) {
+        hideFinished = on
+        UserDefaults.standard.set(on, forKey: "taskr.hideFinished")
+        guard !applyingBoard else { return }
+        scheduleBoardPush()
+    }
+
+    func noteLookChange() {
+        UserDefaults.standard.set(look, forKey: "taskr.palette")
+        guard !applyingBoard else { return }
+        scheduleBoardPush()
+    }
+
+    func noteHomeChange() {
+        UserDefaults.standard.set(home, forKey: "taskr.home")
+        guard !applyingBoard else { return }
+        appliedHome = true
+        list = home == "today" ? .today : .all
+        scheduleBoardPush()
+    }
+
+    private func adoptBoard() {
+        if let user, user.boardSet == true { applyBoard(user) }
+    }
+
+    private func applyBoard(_ account: MacUser) {
+        applyingBoard = true
+        if let look = account.look, ["auto", "clear", "warm", "dusk"].contains(look) {
+            self.look = look
+            UserDefaults.standard.set(look, forKey: "taskr.palette")
+        }
+        if let home = account.home, home == "today" || home == "all" {
+            self.home = home
+            UserDefaults.standard.set(home, forKey: "taskr.home")
+            if !appliedHome {
+                appliedHome = true
+                list = home == "today" ? .today : .all
+            }
+        }
+        if let hideWork = account.hideWork {
+            self.hideWork = hideWork
+            UserDefaults.standard.set(hideWork, forKey: "taskr.hideWork")
+        }
+        if let hideFinished = account.hideFinished {
+            self.hideFinished = hideFinished
+            UserDefaults.standard.set(hideFinished, forKey: "taskr.hideFinished")
+        }
+        if let winMinutes = account.winMinutes, winMinutes == 15 || winMinutes == 30 || winMinutes == 45 {
+            self.winMinutes = winMinutes
+        }
+        applyingBoard = false
+    }
+
+    private func scheduleBoardPush() {
+        guard user != nil else { return }
+        boardPush?.cancel()
+        boardPush = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            await pushBoard()
+        }
+    }
+
+    private func pushBoard() async {
+        struct Body: Encodable {
+            let look: String
+            let home: String
+            let hideWork: Bool
+            let hideFinished: Bool
+            let winMinutes: Int
+            let boardSet: Bool
+        }
+        let homeValue = home == "today" ? "today" : "all"
+        let lookValue = ["auto", "clear", "warm", "dusk"].contains(look) ? look : "auto"
+        let body = Body(
+            look: lookValue,
+            home: homeValue,
+            hideWork: hideWork,
+            hideFinished: hideFinished,
+            winMinutes: winMinutes == 15 || winMinutes == 45 ? winMinutes : 30,
+            boardSet: true
+        )
+        guard let saved: MacUser = try? await api.patch("auth/preferences", body: body) else { return }
+        user = saved
+    }
+
+    func reload() async {
+        guard user != nil else { return }
+        do {
+            buckets = (try? await api.get("buckets")) ?? buckets
+            if bucketSpot == "__archive" {
+                archived = try await api.get("tasks?view=archived")
+                error = nil
+                await refreshGlance()
+                return
+            }
+            var query = ["view": list.rawValue]
+            if !search.isEmpty { query["search"] = search }
+            if list == .all, !statusFilter.isEmpty { query["status"] = statusFilter }
+            let qs = query.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0.value)" }.joined(separator: "&")
+            if list == .all {
+                tasks = try await api.get("tasks?\(qs)")
+                occurrences = []
+                tomorrowTasks = []
+                tomorrowOccurrences = []
+            } else {
+                let page: TodayPayload = try await api.get("tasks?\(qs)")
+                tasks = page.tasks
+                occurrences = page.occurrences
+                if list == .today, let soon: TodayPayload = try? await api.get("tasks?view=tomorrow") {
+                    tomorrowTasks = soon.tasks
+                    tomorrowOccurrences = soon.occurrences
+                } else {
+                    tomorrowTasks = []
+                    tomorrowOccurrences = []
+                }
+            }
+            finished = statusFilter == "completed" ? [] : ((try? await api.get("tasks?status=completed")) ?? [])
+            error = nil
+            await refreshGlance()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func move(_ task: MacTask, horizon: String, label: String) async {
+        struct Body: Encodable { let horizon: String }
+        do {
+            try await api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon))
+            let back = ["today", "tomorrow", "nextWeek", "later"].contains(place(task).rawValue) ? place(task).rawValue : nil
+            MacRecent.add(taskId: task.id, title: task.title, action: "Moved to \(label)", horizon: back, reopen: false)
+            await reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func archive(_ task: MacTask) async {
+        do {
+            try await api.postVoid("tasks/\(task.id)/archive")
+            MacRecent.add(taskId: task.id, title: task.title, action: "Archived", horizon: nil, reopen: true)
+            await reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func drop(_ task: MacTask) async {
+        do {
+            try await api.postVoid("tasks/\(task.id)/drop")
+            MacRecent.add(taskId: task.id, title: task.title, action: "Deleted", horizon: nil, reopen: true)
+            await reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func reopen(_ id: String) async {
+        do {
+            try await api.postVoid("tasks/\(id)/reopen")
+            await reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func refreshGlance() async {
+        let today: TodayPayload
+        if list == .today, search.isEmpty {
+            today = TodayPayload(tasks: tasks, occurrences: occurrences)
+        } else if let fresh: TodayPayload = try? await api.get("tasks?view=today") {
+            today = fresh
+        } else {
+            return
+        }
+        let openTitles = today.tasks.filter { $0.status != "completed" }.map(\.title)
+            + today.occurrences.filter { $0.status == "pending" }.compactMap { $0.task?.title }
+        openCount = openTitles.count
+        GlanceStore.publish(titles: openTitles)
+    }
+
+    func toggle(_ task: MacTask) async {
+        let path = task.status == "completed" ? "tasks/\(task.id)/undo" : "tasks/\(task.id)/complete"
+        await post(path)
+    }
+
+    func toggle(_ item: MacOccurrence) async {
+        let action = item.status == "completed" ? "undo" : "complete"
+        await post("tasks/\(item.taskId)/occurrences/\(item.id)/\(action)")
+    }
+
+    func capture(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        struct Body: Encodable { let text: String; let addToToday: Bool }
+        struct Captured: Decodable { let horizon: String? }
+        do {
+            let created: [Captured] = try await api.post("tasks/quick-capture", body: Body(text: trimmed, addToToday: true))
+            note = savedNote(created.map { $0.horizon ?? "later" })
+            await reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func stacks() -> [(Horizon, [MacTask])] {
+        Horizon.allCases.compactMap { horizon in
+            let rows = tasks.filter { place($0) == horizon }
+            return rows.isEmpty ? nil : (horizon, rows)
+        }
+    }
+
+    private func post(_ path: String) async {
+        do {
+            try await api.postVoid(path)
+            error = nil
+            await reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Same windows as the phone: attention date, else deadline. No date or a past date is Later.
+    private func place(_ task: MacTask) -> Horizon {
+        let raw = task.attentionDate ?? task.hardDeadline
+        guard let raw, let instant = ISO.date(raw) else { return .later }
+        let cal = Calendar.current
+        let day = cal.startOfDay(for: instant)
+        let today = cal.startOfDay(for: Date())
+        if day < today { return .later }
+        if day == today { return .today }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: today), day == tomorrow { return .tomorrow }
+        guard let upcomingStart = cal.date(byAdding: .day, value: 2, to: today) else { return .later }
+        let weekday = cal.component(.weekday, from: today)
+        let thisWeekStart = cal.date(byAdding: .day, value: -(weekday - 1), to: today) ?? today
+        let upcomingEnd = cal.date(byAdding: .day, value: 13, to: thisWeekStart) ?? upcomingStart
+        let end = cal.startOfDay(for: upcomingEnd)
+        if day >= upcomingStart && day <= max(upcomingStart, end) { return .nextWeek }
+        return .later
+    }
+
+    private func savedNote(_ horizons: [String]) -> String {
+        let labels = ["today": "Today", "tomorrow": "Tomorrow", "nextWeek": "Upcoming", "later": "Later"]
+        let places = Array(Set(horizons.map { labels[$0] ?? "Later" }))
+        if horizons.count == 1 { return "Saved to \(places[0])." }
+        if places.count == 1 { return "Saved \(horizons.count) to \(places[0])." }
+        return "Saved \(horizons.count)."
+    }
+}
+
+enum ISO {
+    static func date(_ raw: String) -> Date? {
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = withFraction.date(from: raw) { return parsed }
+        return ISO8601DateFormatter().date(from: raw)
+    }
+
+    static func string(_ date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
+    }
+
+    static func doneIn(from start: String?, to end: String?) -> String? {
+        guard let start, let end, let a = date(start), let b = date(end) else { return nil }
+        let minutes = Int(b.timeIntervalSince(a) / 60)
+        guard minutes >= 0 else { return nil }
+        if minutes < 1 { return "Done in under a minute" }
+        if minutes < 60 { return minutes == 1 ? "Done in 1 minute" : "Done in \(minutes) minutes" }
+        let hours = minutes / 60
+        if hours < 24 { return hours == 1 ? "Done in 1 hour" : "Done in \(hours) hours" }
+        let days = hours / 24
+        return days == 1 ? "Done in 1 day" : "Done in \(days) days"
+    }
+}
+
+struct MacRecentMove: Codable, Identifiable {
+    let id: UUID
+    let taskId: String
+    let title: String
+    let action: String
+    let horizon: String?
+    let reopen: Bool
+    let at: Date
+}
+
+enum MacRecent {
+    private static let key = "taskr.mac.recent"
+
+    static func all() -> [MacRecentMove] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let rows = try? JSONDecoder().decode([MacRecentMove].self, from: data) else { return [] }
+        return rows
+    }
+
+    static func add(taskId: String, title: String, action: String, horizon: String?, reopen: Bool) {
+        var rows = all()
+        rows.insert(MacRecentMove(id: UUID(), taskId: taskId, title: title, action: action, horizon: horizon, reopen: reopen, at: Date()), at: 0)
+        if rows.count > 20 { rows = Array(rows.prefix(20)) }
+        guard let data = try? JSONEncoder().encode(rows) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    static func remove(_ id: UUID) {
+        let rows = all().filter { $0.id != id }
+        guard let data = try? JSONEncoder().encode(rows) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+}

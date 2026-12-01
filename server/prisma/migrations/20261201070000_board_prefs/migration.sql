@@ -1,0 +1,6 @@
+ALTER TABLE "UserPreferences" ADD COLUMN "look" TEXT NOT NULL DEFAULT 'auto';
+ALTER TABLE "UserPreferences" ADD COLUMN "home" TEXT NOT NULL DEFAULT 'all';
+ALTER TABLE "UserPreferences" ADD COLUMN "hideWork" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "UserPreferences" ADD COLUMN "hideFinished" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "UserPreferences" ADD COLUMN "winMinutes" INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE "UserPreferences" ADD COLUMN "boardSet" BOOLEAN NOT NULL DEFAULT false;

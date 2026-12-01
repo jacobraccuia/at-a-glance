@@ -1,0 +1,490 @@
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../../db/client.js";
+import { requireAuth } from "../../middleware/requireAuth.js";
+import {
+  credentialsConfigured,
+  encryptSecret,
+  generateWebhookSecret,
+  hashSecret,
+} from "../../lib/integrations/crypto.js";
+import { krispAdapter } from "../../lib/integrations/krisp/adapter.js";
+import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
+import { enqueueSourceJob } from "../../lib/integrations/queue.js";
+import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
+import { decryptSecret } from "../../lib/integrations/crypto.js";
+import { decidePublication } from "../../lib/integrations/policy.js";
+
+export const connectionsRouter = Router();
+connectionsRouter.use(requireAuth);
+
+connectionsRouter.get("/", async (req, res) => {
+  const userId = req.session.userId!;
+  const rows = await prisma.integrationConnection.findMany({
+    where: {
+      OR: [{ userId }, { organization: { members: { some: { userId } } } }],
+    },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      provider: true,
+      enabled: true,
+      mode: true,
+      paused: true,
+      health: true,
+      lastEventAt: true,
+      lastSuccessAt: true,
+      processingEnabled: true,
+      automaticIngestion: true,
+      legacyWriterRetired: true,
+      organizationId: true,
+      createdAt: true,
+      webhookSecretHash: true,
+      apiKeyCiphertext: true,
+    },
+  });
+  res.json(
+    rows.map((row) => ({
+      ...row,
+      hasWebhookSecret: Boolean(row.webhookSecretHash),
+      hasApiKey: Boolean(row.apiKeyCiphertext),
+      webhookSecretHash: undefined,
+      apiKeyCiphertext: undefined,
+      webhookUrl: absoluteWebhookUrl(req, row.id),
+    }))
+  );
+});
+
+connectionsRouter.post("/krisp", async (req, res) => {
+  if (!credentialsConfigured()) {
+    return res.status(503).json({ error: "INTEGRATION_CREDENTIAL_KEY is not configured" });
+  }
+  const userId = req.session.userId!;
+  const secret = generateWebhookSecret();
+  const connection = await prisma.integrationConnection.create({
+    data: {
+      userId,
+      provider: "krisp",
+      mode: "off",
+      webhookSecretHash: hashSecret(secret),
+      processingEnabled: false,
+      automaticIngestion: false,
+    },
+  });
+  await prisma.sourcePolicy.create({
+    data: {
+      connectionId: connection.id,
+      publicationMode: "review",
+      processingAllowed: false,
+      automaticPublish: false,
+      exclusionRules: { titleContains: [] },
+    },
+  });
+  // Seed identity mapping from the account display name; user can edit later.
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (user?.displayName) {
+    await prisma.identityMapping.upsert({
+      where: { userId_displayName: { userId, displayName: user.displayName } },
+      create: { userId, displayName: user.displayName, verified: true },
+      update: {},
+    });
+  }
+  res.status(201).json({
+    id: connection.id,
+    provider: "krisp",
+    webhookUrl: absoluteWebhookUrl(req, connection.id),
+    webhookHeader: "Authorization",
+    webhookSecret: secret,
+    mode: connection.mode,
+  });
+});
+
+connectionsRouter.post("/:id/rotate-webhook-secret", async (req, res) => {
+  const connection = await requireConnectionOwnerOrAdmin(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+  const secret = generateWebhookSecret();
+  await prisma.integrationConnection.update({
+    where: { id: connection.id },
+    data: { webhookSecretHash: hashSecret(secret) },
+  });
+  res.json({
+    webhookUrl: absoluteWebhookUrl(req, connection.id),
+    webhookHeader: "Authorization",
+    webhookSecret: secret,
+  });
+});
+
+connectionsRouter.post("/:id/api-key", async (req, res) => {
+  const parsed = z.object({ apiKey: z.string().min(10).max(300) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const connection = await requireConnectionOwnerOrAdmin(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+  if (!credentialsConfigured()) return res.status(503).json({ error: "INTEGRATION_CREDENTIAL_KEY is not configured" });
+
+  const validation = await krispAdapter.validateConnection(parsed.data.apiKey);
+  if (!validation.ok) return res.status(400).json({ error: validation.error });
+
+  const sealed = encryptSecret(parsed.data.apiKey);
+  await prisma.integrationConnection.update({
+    where: { id: connection.id },
+    data: {
+      apiKeyCiphertext: sealed.ciphertext,
+      apiKeyIv: sealed.iv,
+      apiKeyTag: sealed.tag,
+      health: "key_ok",
+    },
+  });
+  res.json({ ok: true, identity: validation.identity });
+});
+
+connectionsRouter.patch("/:id", async (req, res) => {
+  const parsed = z
+    .object({
+      mode: z.enum(["off", "shadow", "live"]).optional(),
+      paused: z.boolean().optional(),
+      processingEnabled: z.boolean().optional(),
+      automaticIngestion: z.boolean().optional(),
+      allowSharedMeetings: z.boolean().optional(),
+      legacyWriterRetired: z.boolean().optional(),
+      publicationMode: z.enum(["review", "automatic"]).optional(),
+      automaticPublish: z.boolean().optional(),
+      exclusionTitleContains: z.array(z.string()).optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+
+  const connection = await requireConnectionOwnerOrAdmin(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+
+  if (parsed.data.mode === "live" && !connection.legacyWriterRetired && !parsed.data.legacyWriterRetired) {
+    return res.status(409).json({ error: "Set legacyWriterRetired before live mode" });
+  }
+
+  const updated = await prisma.integrationConnection.update({
+    where: { id: connection.id },
+    data: {
+      mode: parsed.data.mode,
+      paused: parsed.data.paused,
+      processingEnabled: parsed.data.processingEnabled,
+      automaticIngestion: parsed.data.automaticIngestion,
+      allowSharedMeetings: parsed.data.allowSharedMeetings,
+      legacyWriterRetired: parsed.data.legacyWriterRetired,
+    },
+  });
+
+  if (
+    parsed.data.publicationMode !== undefined ||
+    parsed.data.automaticPublish !== undefined ||
+    parsed.data.exclusionTitleContains !== undefined ||
+    parsed.data.processingEnabled !== undefined
+  ) {
+    const policy = await prisma.sourcePolicy.findFirst({ where: { connectionId: connection.id } });
+    if (policy) {
+      await prisma.sourcePolicy.update({
+        where: { id: policy.id },
+        data: {
+          publicationMode: parsed.data.publicationMode,
+          automaticPublish: parsed.data.automaticPublish,
+          processingAllowed: parsed.data.processingEnabled ?? undefined,
+          exclusionRules:
+            parsed.data.exclusionTitleContains !== undefined
+              ? { titleContains: parsed.data.exclusionTitleContains }
+              : undefined,
+        },
+      });
+    }
+  }
+
+  res.json(updated);
+});
+
+connectionsRouter.post("/:id/disconnect", async (req, res) => {
+  const connection = await requireConnectionOwnerOrAdmin(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+  await prisma.integrationConnection.update({
+    where: { id: connection.id },
+    data: {
+      enabled: false,
+      paused: true,
+      mode: "off",
+      apiKeyCiphertext: null,
+      apiKeyIv: null,
+      apiKeyTag: null,
+      webhookSecretHash: null,
+      health: "disconnected",
+    },
+  });
+  res.json({ ok: true });
+});
+
+connectionsRouter.post("/:id/discover", async (req, res) => {
+  const connection = await requireConnectionOwnerOrAdmin(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+  if (!connection.apiKeyCiphertext || !connection.apiKeyIv || !connection.apiKeyTag) {
+    return res.status(400).json({ error: "API key required" });
+  }
+  const apiKey = decryptSecret({
+    ciphertext: connection.apiKeyCiphertext,
+    iv: connection.apiKeyIv,
+    tag: connection.apiKeyTag,
+  });
+  const from = connection.discoveryWatermark
+    ? new Date(connection.discoveryWatermark.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
+    : undefined;
+  let cursor: string | undefined;
+  let imported = 0;
+  for (let page = 0; page < 20; page += 1) {
+    const result = await krispAdapter.discoverPage(apiKey, { cursor, from, limit: 50 });
+    for (const item of result.items) {
+      const source = await prisma.sourceRecord.upsert({
+        where: {
+          connectionId_providerObjectId: {
+            connectionId: connection.id,
+            providerObjectId: item.providerObjectId,
+          },
+        },
+        create: {
+          connectionId: connection.id,
+          providerObjectId: item.providerObjectId,
+          processingState: "queued",
+          eligibleTitle: item.title ?? null,
+          startedAt: item.startedAt ? new Date(item.startedAt) : null,
+        },
+        update: {},
+      });
+      await enqueueSourceJob({ connectionId: connection.id, sourceId: source.id });
+      imported += 1;
+    }
+    if (!result.nextCursor) {
+      await prisma.integrationConnection.update({
+        where: { id: connection.id },
+        data: { discoveryWatermark: new Date(), discoveryCursor: null },
+      });
+      break;
+    }
+    cursor = result.nextCursor;
+  }
+  res.json({ ok: true, queued: imported });
+});
+
+connectionsRouter.get("/:id/sources", async (req, res) => {
+  const connection = await connectionForUser(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+  const sources = await prisma.sourceRecord.findMany({
+    where: { connectionId: connection.id },
+    orderBy: { updatedAt: "desc" },
+    take: 100,
+  });
+  res.json(
+    sources.map((source) => ({
+      id: source.id,
+      providerObjectId: source.providerObjectId,
+      processingState: source.processingState,
+      coverage: source.coverage,
+      exclusionState: source.exclusionState,
+      startedAt: source.startedAt,
+      // Title only when not excluded.
+      title: source.exclusionState ? null : source.eligibleTitle,
+      sourceLink: source.exclusionState ? null : source.sourceLink,
+    }))
+  );
+});
+
+connectionsRouter.get("/candidates", async (req, res) => {
+  const userId = req.session.userId!;
+  const rows = await prisma.candidate.findMany({
+    where: { userId },
+    orderBy: { updatedAt: "desc" },
+    take: 100,
+    include: { source: true },
+  });
+  const out = [];
+  for (const row of rows) {
+    const evidenceAllowed = await canReadEvidence(userId, row.sourceId);
+    out.push({
+      id: row.id,
+      group: row.group,
+      status: row.status,
+      reviewState: row.reviewState,
+      publicationOutcome: row.publicationOutcome,
+      publishedPreview: {
+        title: row.publishedTitle ?? row.title,
+        nextStep: row.publishedNextStep ?? row.nextStep,
+        contact: row.publishedContact,
+      },
+      sourceId: row.sourceId,
+      processingState: row.source.processingState,
+      evidence: evidenceAllowed ? row.evidence : null,
+      legacyExternalId: row.legacyExternalId,
+    });
+  }
+  res.json(out);
+});
+
+connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
+  const parsed = z
+    .object({
+      action: z.enum(["publish", "edit_publish", "keep_restricted", "dismiss"]),
+      title: z.string().min(1).max(500).optional(),
+      nextStep: z.string().max(1000).nullable().optional(),
+      contact: z.string().max(200).nullable().optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+
+  const userId = req.session.userId!;
+  const candidate = await candidateForUser(userId, req.params.id);
+  if (!candidate) return res.status(404).json({ error: "Not found" });
+
+  if (parsed.data.action === "dismiss") {
+    await prisma.candidate.update({
+      where: { id: candidate.id },
+      data: { status: "dismissed", reviewState: "dismissed", publicationOutcome: "discard", version: { increment: 1 } },
+    });
+    return res.json({ ok: true });
+  }
+
+  if (parsed.data.action === "keep_restricted") {
+    await prisma.candidate.update({
+      where: { id: candidate.id },
+      data: { publicationOutcome: "keep_restricted", reviewState: "kept_restricted", version: { increment: 1 } },
+    });
+    return res.json({ ok: true });
+  }
+
+  const preview = {
+    title: parsed.data.title ?? candidate.publishedTitle ?? candidate.title,
+    nextStep: parsed.data.nextStep !== undefined ? parsed.data.nextStep : candidate.publishedNextStep,
+    contact: parsed.data.contact !== undefined ? parsed.data.contact : candidate.publishedContact,
+    description: null,
+    outcome: "publish" as const,
+    reason: "Reviewer approved publication",
+  };
+
+  // Guard: do not publish a title that still looks restricted unless the reviewer edited it.
+  const check = decidePublication(
+    {
+      title: preview.title,
+      nextStep: preview.nextStep,
+      contact: preview.contact,
+      group: "my_actions",
+      ownershipConfidence: "explicit",
+      containsRestrictedHint: parsed.data.action !== "edit_publish" && /acquisition|offer|term sheet|confidential/i.test(preview.title),
+    },
+    {
+      processingAllowed: true,
+      publicationMode: "review",
+      automaticPublish: false,
+      exclusionRules: {},
+      selection: {},
+      retentionDays: null,
+      allowSharedMeetings: false,
+    }
+  );
+  if (check.outcome !== "publish" && parsed.data.action === "publish") {
+    return res.status(409).json({ error: check.reason, publishedPreview: check });
+  }
+
+  const result = await publishCandidateToTask({
+    userId,
+    candidateId: candidate.id,
+    sourceId: candidate.sourceId,
+    preview,
+    legacyExternalId: candidate.legacyExternalId,
+    actor: "user",
+    reason: preview.reason,
+  });
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  await createNotice({
+    userId,
+    kind: "task_published",
+    title: preview.title,
+    dedupeKey: `published:${candidate.id}`,
+  });
+  res.json({ ok: true, taskId: result.taskId });
+});
+
+connectionsRouter.get("/notices", async (req, res) => {
+  const rows = await prisma.integrationNotice.findMany({
+    where: { userId: req.session.userId!, seenAt: null },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+  res.json(rows);
+});
+
+connectionsRouter.post("/notices/:id/seen", async (req, res) => {
+  const row = await prisma.integrationNotice.findFirst({
+    where: { id: req.params.id, userId: req.session.userId! },
+  });
+  if (!row) return res.status(404).json({ error: "Not found" });
+  await prisma.integrationNotice.update({ where: { id: row.id }, data: { seenAt: new Date() } });
+  res.json({ ok: true });
+});
+
+connectionsRouter.post("/jobs/:id/retry", async (req, res) => {
+  const job = await prisma.processingJob.findFirst({
+    where: { id: req.params.id, connection: { userId: req.session.userId! } },
+  });
+  if (!job) return res.status(404).json({ error: "Not found" });
+  await prisma.processingJob.update({
+    where: { id: job.id },
+    data: { state: "queued", nextRunAt: new Date(), errorCategory: null, errorMessage: null, leaseOwner: null, leaseExpiresAt: null },
+  });
+  res.json({ ok: true });
+});
+
+connectionsRouter.delete("/sources/:id", async (req, res) => {
+  const userId = req.session.userId!;
+  const source = await prisma.sourceRecord.findFirst({
+    where: {
+      id: req.params.id,
+      connection: {
+        OR: [{ userId }, { organization: { members: { some: { userId, role: "admin" } } } }],
+      },
+    },
+  });
+  if (!source) return res.status(404).json({ error: "Not found" });
+  await prisma.$transaction(async (tx) => {
+    await tx.candidate.deleteMany({ where: { sourceId: source.id } });
+    await tx.taskSourceLink.deleteMany({ where: { sourceId: source.id } });
+    await tx.processingJob.deleteMany({ where: { sourceId: source.id } });
+    await tx.incomingEvent.deleteMany({ where: { sourceId: source.id } });
+    await tx.sourceRecord.delete({ where: { id: source.id } });
+  });
+  res.status(204).send();
+});
+
+connectionsRouter.get("/:id/jobs", async (req, res) => {
+  const connection = await connectionForUser(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+  const jobs = await prisma.processingJob.findMany({
+    where: {
+      connectionId: connection.id,
+      OR: [
+        { state: { in: ["failed", "retry_scheduled", "waiting_for_content"] } },
+        { errorCategory: "budget_paused" },
+      ],
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 50,
+    select: {
+      id: true,
+      state: true,
+      errorCategory: true,
+      errorMessage: true,
+      attempts: true,
+      estimatedUsd: true,
+      modelId: true,
+      nextRunAt: true,
+      sourceId: true,
+    },
+  });
+  res.json(jobs);
+});
+
+function absoluteWebhookUrl(req: { protocol: string; get: (name: string) => string | undefined }, connectionId: string) {
+  const host = req.get("host") ?? "localhost";
+  const proto = process.env.NODE_ENV === "production" ? "https" : req.protocol;
+  return `${proto}://${host}/api/integrations/krisp/webhook/${connectionId}`;
+}

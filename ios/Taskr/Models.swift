@@ -6,6 +6,13 @@ struct UserAccount: Codable, Identifiable {
     let displayName: String
     let timezone: String
     let isGuest: Bool?
+    let look: String?
+    let home: String?
+    let hideWork: Bool?
+    let hideFinished: Bool?
+    let winMinutes: Int?
+    /// False until this account has saved board settings. Missing on an older server.
+    let boardSet: Bool?
 }
 
 struct Bucket: Codable, Identifiable, Hashable {

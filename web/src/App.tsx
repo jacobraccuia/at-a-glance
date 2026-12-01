@@ -5,6 +5,7 @@ import { TodayPage } from "./pages/TodayPage";
 import { UpcomingPage } from "./pages/UpcomingPage";
 import { AllTasksPage } from "./pages/AllTasksPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { MeetingsPage } from "./pages/MeetingsPage";
 import { Layout } from "./components/Layout";
 import { readHome } from "./home";
 import { VoiceSessionProvider } from "./voice/VoiceSessionContext";
@@ -41,6 +42,7 @@ function RouterContent() {
         <Route path="/buckets" element={<Navigate to="/account" replace />} />
         <Route path="/settings" element={<Navigate to="/account" replace />} />
         <Route path="/account" element={<SettingsPage />} />
+        <Route path="/meetings" element={<MeetingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

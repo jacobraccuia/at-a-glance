@@ -27,7 +27,8 @@ See `docs/implementation-plan.md`.
 
 Meeting follow-through can add tasks with `POST /api/ingest/meetings`.
 New items go to **Work** and **Later**. The same `MT-` id does not create a
-second task. See `docs/integrations.md`.
+second task. Native Krisp review is under Account → Meetings; see
+`docs/krisp.md`. Legacy ingest stays until cutover.
 
 ## Prerequisites
 

@@ -8,7 +8,10 @@ final class AppModel: ObservableObject {
     @Published var user: UserAccount?
     @Published var booting = true
     @Published var paletteChoice: PaletteChoice {
-        didSet { UserDefaults.standard.set(paletteChoice.rawValue, forKey: "taskr.palette") }
+        didSet {
+            UserDefaults.standard.set(paletteChoice.rawValue, forKey: "taskr.palette")
+            boardTouched(paletteChoice != oldValue)
+        }
     }
     @Published var talkOpen = false {
         didSet {
@@ -22,25 +25,39 @@ final class AppModel: ObservableObject {
     @Published var bucketSpot = ""
     /// Weekend switch. Hides the bucket named Work. Remembered.
     @Published var hideWork: Bool {
-        didSet { UserDefaults.standard.set(hideWork, forKey: "taskr.hideWork") }
+        didSet {
+            UserDefaults.standard.set(hideWork, forKey: "taskr.hideWork")
+            boardTouched(hideWork != oldValue)
+        }
     }
     /// Leaves completed tasks out of the list. Remembered.
     @Published var hideFinished: Bool {
-        didSet { UserDefaults.standard.set(hideFinished, forKey: "taskr.hideFinished") }
+        didSet {
+            UserDefaults.standard.set(hideFinished, forKey: "taskr.hideFinished")
+            boardTouched(hideFinished != oldValue)
+        }
     }
     /// Easy-win session length. 15, 30, or 45.
     @Published var winMinutes: Int {
-        didSet { UserDefaults.standard.set(winMinutes, forKey: "taskr.winMinutes") }
+        didSet {
+            UserDefaults.standard.set(winMinutes, forKey: "taskr.winMinutes")
+            boardTouched(winMinutes != oldValue)
+        }
     }
     /// Which list opens. Today or Everything.
     @Published var homeView: BoardView {
-        didSet { UserDefaults.standard.set(homeView.rawValue, forKey: "taskr.home") }
+        didSet {
+            UserDefaults.standard.set(homeView.rawValue, forKey: "taskr.home")
+            boardTouched(homeView != oldValue)
+        }
     }
     /// Hex from the current bucket. Nil on All.
     @Published var bucketTintHex: String?
     /// Set by a widget tap or the morning note. The shell consumes it.
     @Published var link: AppLink?
     @Published var pendingTaskId: String?
+    private var applyingBoard = false
+    private var boardPush: Task<Void, Never>?
 
     var palette: Palette { Palette.resolve(paletteChoice) }
     var screenPalette: Palette {
@@ -62,6 +79,7 @@ final class AppModel: ObservableObject {
         defer { booting = false }
         do {
             user = try await api.get("auth/me")
+            await syncBoard()
         } catch {
             user = nil
         }
@@ -69,6 +87,15 @@ final class AppModel: ObservableObject {
 
     func login(email: String, password: String) async throws {
         user = try await api.post("auth/login", body: ["email": email, "password": password])
+        await syncBoard()
+    }
+
+    func loginWithGoogle(idToken: String) async throws {
+        user = try await api.post("auth/google", body: [
+            "idToken": idToken,
+            "timezone": TimeZone.current.identifier,
+        ])
+        await syncBoard()
     }
 
     func register(email: String, password: String, displayName: String) async throws {
@@ -79,10 +106,76 @@ final class AppModel: ObservableObject {
             "displayName": displayName,
             "timezone": zone,
         ])
+        await syncBoard()
     }
 
     func guest() async throws {
         user = try await api.post("auth/guest", body: ["timezone": TimeZone.current.identifier])
+        await syncBoard()
+    }
+
+    /// The phone's saved Look, Home, and filters move onto the account once. After that, the account wins.
+    private func syncBoard() async {
+        guard let user else { return }
+        if user.boardSet == false {
+            await pushBoard()
+        } else if user.boardSet == true {
+            applyBoard(user)
+        }
+    }
+
+    private func applyBoard(_ account: UserAccount) {
+        applyingBoard = true
+        if let look = account.look, let choice = PaletteChoice(rawValue: look) {
+            paletteChoice = choice
+        }
+        if account.home == "today" {
+            homeView = .today
+        } else if account.home == "all" {
+            homeView = .all
+        }
+        if let hideWork = account.hideWork { self.hideWork = hideWork }
+        if let hideFinished = account.hideFinished { self.hideFinished = hideFinished }
+        if let winMinutes = account.winMinutes, winMinutes == 15 || winMinutes == 30 || winMinutes == 45 {
+            self.winMinutes = winMinutes
+        }
+        applyingBoard = false
+    }
+
+    private func boardTouched(_ changed: Bool) {
+        guard changed, !applyingBoard, user != nil else { return }
+        scheduleBoardPush()
+    }
+
+    private func scheduleBoardPush() {
+        boardPush?.cancel()
+        boardPush = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            await pushBoard()
+        }
+    }
+
+    private func pushBoard() async {
+        struct Body: Encodable {
+            let look: String
+            let home: String
+            let hideWork: Bool
+            let hideFinished: Bool
+            let winMinutes: Int
+            let boardSet: Bool
+        }
+        let minutes = winMinutes == 15 || winMinutes == 45 ? winMinutes : 30
+        let body = Body(
+            look: paletteChoice.rawValue,
+            home: homeView == .today ? "today" : "all",
+            hideWork: hideWork,
+            hideFinished: hideFinished,
+            winMinutes: minutes,
+            boardSet: true
+        )
+        guard let saved: UserAccount = try? await api.patch("auth/preferences", body: body) else { return }
+        user = saved
     }
 
     func logout() async {

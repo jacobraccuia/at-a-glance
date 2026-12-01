@@ -183,6 +183,13 @@ export function SettingsPage() {
           </button>
         )}
       </section>
+      <section className="account-block">
+        <h2>Integrations</h2>
+        <p className="muted small">Krisp meetings, review, and connection health.</p>
+        <button type="button" onClick={() => navigate("/meetings")}>
+          Open meetings
+        </button>
+      </section>
       <BucketsPage />
       <button type="button" className="account-logout" onClick={onLogout}>
         {user?.isGuest ? "End guest" : "Log out"}

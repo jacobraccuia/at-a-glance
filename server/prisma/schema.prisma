@@ -10,7 +10,10 @@ datasource db {
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
-  passwordHash String
+  /// Empty when the account signs in with Google only.
+  passwordHash String?
+  /// Google's stable account id. Set when this user uses Google sign-in.
+  googleSub    String?  @unique
   displayName  String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -26,6 +29,15 @@ model User {
   liveSessions  LiveSession[]
   liveUsages    LiveUsage[]
   ingestTokens  IngestToken[]
+  memberships   Membership[]
+  ownedOrgs     Organization[]      @relation("OrgOwner")
+  connections   IntegrationConnection[]
+  identityMaps  IdentityMapping[]
+  notices       IntegrationNotice[]
+  ledgerImports LedgerImport[]
+  taskSourceLinks TaskSourceLink[]
+  candidates    Candidate[]
+  publicationAudits PublicationAudit[]
 }
 
 model AssistantConversation {
@@ -71,6 +83,15 @@ model UserPreferences {
   personalityId String   @default("puck")
   /// task, both, or chat. Task is the short objective default.
   assistantFocus String  @default("task")
+  /// auto, clear, warm, or dusk.
+  look         String   @default("auto")
+  /// all or today. Which list opens.
+  home         String   @default("all")
+  hideWork     Boolean  @default(false)
+  hideFinished Boolean  @default(false)
+  winMinutes   Int      @default(30)
+  /// True after a device has saved these board settings onto the account.
+  boardSet     Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -218,6 +239,7 @@ model Task {
 
   occurrences TaskOccurrence[]
   events      TaskEvent[]
+  sourceLinks TaskSourceLink[]
 
   @@unique([userId, externalKey])
   @@index([userId, status])
@@ -341,6 +363,334 @@ model LiveUsage {
   finalized           Boolean     @default(false)
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
+
+  @@index([userId, createdAt])
+}
+
+enum OrgRole {
+  admin
+  member
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  ownerId   String
+  owner     User     @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members     Membership[]
+  connections IntegrationConnection[]
+  policies    SourcePolicy[]
+}
+
+model Membership {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           OrgRole      @default(member)
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+enum ConnectionMode {
+  off
+  shadow
+  live
+}
+
+enum PublicationMode {
+  review
+  automatic
+}
+
+enum ProcessingState {
+  received
+  waiting_for_content
+  queued
+  processing
+  processed
+  needs_review
+  retry_scheduled
+  failed
+  excluded
+}
+
+enum CandidateGroup {
+  my_actions
+  waiting
+  needs_review
+  completed
+}
+
+enum CandidateStatus {
+  open
+  done
+  dismissed
+}
+
+enum PublicationOutcome {
+  publish
+  review
+  keep_restricted
+  discard
+}
+
+model IntegrationConnection {
+  id                   String         @id @default(uuid())
+  userId               String
+  user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId       String?
+  organization         Organization?  @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  provider             String
+  enabled              Boolean        @default(true)
+  mode                 ConnectionMode @default(off)
+  paused               Boolean        @default(false)
+  apiKeyCiphertext     String?
+  apiKeyIv             String?
+  apiKeyTag            String?
+  webhookSecretHash    String?        @unique
+  health               String         @default("unknown")
+  lastEventAt          DateTime?
+  lastSuccessAt        DateTime?
+  discoveryWatermark   DateTime?
+  discoveryCursor      String?
+  monthlyBudgetUsd     Float?
+  perMeetingBudgetUsd  Float?
+  legacyWriterRetired  Boolean        @default(false)
+  processingEnabled    Boolean        @default(false)
+  automaticIngestion   Boolean        @default(false)
+  allowSharedMeetings  Boolean        @default(false)
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  policies SourcePolicy[]
+  sources  SourceRecord[]
+  events   IncomingEvent[]
+  jobs     ProcessingJob[]
+  notices  IntegrationNotice[]
+
+  @@index([userId, provider])
+  @@index([organizationId])
+}
+
+model SourcePolicy {
+  id                 String          @id @default(uuid())
+  connectionId       String?
+  connection         IntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  organizationId     String?
+  organization       Organization?   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  publicationMode    PublicationMode @default(review)
+  processingAllowed  Boolean         @default(false)
+  automaticPublish   Boolean         @default(false)
+  fieldRules         Json?
+  exclusionRules     Json?
+  selection          Json?
+  retentionDays      Int?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@index([connectionId])
+  @@index([organizationId])
+}
+
+model IdentityMapping {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName String
+  aliases     String[] @default([])
+  verified    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, displayName])
+  @@index([userId])
+}
+
+model SourceRecord {
+  id               String          @id @default(uuid())
+  connectionId     String
+  connection       IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  providerObjectId String
+  contentHash      String?
+  processingState  ProcessingState @default(received)
+  coverage         String          @default("none")
+  exclusionState   String?
+  sourceLink       String?
+  startedAt        DateTime?
+  eligibleTitle    String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  events     IncomingEvent[]
+  jobs       ProcessingJob[]
+  candidates Candidate[]
+  links      TaskSourceLink[]
+
+  @@unique([connectionId, providerObjectId])
+  @@index([connectionId, processingState])
+}
+
+model IncomingEvent {
+  id              String   @id @default(uuid())
+  connectionId    String
+  connection      IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  sourceId        String?
+  source          SourceRecord? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  providerEventId String
+  eventType       String
+  outcome         String   @default("accepted")
+  correlationId   String?
+  receivedAt      DateTime @default(now())
+
+  @@unique([connectionId, providerEventId])
+  @@index([connectionId, receivedAt])
+}
+
+model ProcessingJob {
+  id               String          @id @default(uuid())
+  connectionId     String
+  connection       IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  sourceId         String
+  source           SourceRecord    @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  contentHash      String?
+  pipelineVersion  String
+  promptVersion    String?
+  attempts         Int             @default(0)
+  leaseOwner       String?
+  leaseExpiresAt   DateTime?
+  nextRunAt        DateTime        @default(now())
+  state            ProcessingState @default(queued)
+  errorCategory    String?
+  errorMessage     String?
+  coverage         String?
+  inputTokens      Int             @default(0)
+  outputTokens     Int             @default(0)
+  estimatedUsd     Float           @default(0)
+  modelId          String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  finishedAt       DateTime?
+
+  candidates Candidate[]
+
+  @@index([state, nextRunAt])
+  @@index([leaseExpiresAt])
+  @@index([sourceId, contentHash, pipelineVersion])
+}
+
+model Candidate {
+  id                   String             @id @default(uuid())
+  userId               String
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceId             String
+  source               SourceRecord       @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  jobId                String?
+  job                  ProcessingJob?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  legacyExternalId     String?
+  group                CandidateGroup     @default(needs_review)
+  status               CandidateStatus    @default(open)
+  title                String
+  nextStep             String?
+  ownerName            String?
+  personalOwner        String?
+  ownershipConfidence  String?
+  ownershipNote        String?
+  collaborators        Json?
+  priority             String?
+  priorityBasis        String?
+  dueDate              DateTime?
+  dueText              String?
+  deadlineType         String?
+  dependencies         Json?
+  userNotes            String?
+  publishedTitle       String?
+  publishedNextStep    String?
+  publishedContact     String?
+  publishedDescription String?
+  evidence             Json?
+  legacyPayload        Json?
+  publicationOutcome   PublicationOutcome @default(review)
+  reviewState          String             @default("pending")
+  version              Int                @default(1)
+  fieldProvenance      Json?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  links  TaskSourceLink[]
+  audits PublicationAudit[]
+
+  @@unique([userId, legacyExternalId])
+  @@index([userId, reviewState])
+  @@index([sourceId])
+}
+
+model TaskSourceLink {
+  id          String       @id @default(uuid())
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskId      String
+  task        Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  sourceId    String
+  source      SourceRecord @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  candidateId String?
+  candidate   Candidate?   @relation(fields: [candidateId], references: [id], onDelete: SetNull)
+  createdAt   DateTime     @default(now())
+
+  @@unique([taskId, sourceId])
+  @@index([userId])
+  @@index([sourceId])
+}
+
+model PublicationAudit {
+  id          String     @id @default(uuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  candidateId String?
+  candidate   Candidate? @relation(fields: [candidateId], references: [id], onDelete: SetNull)
+  actor       String
+  field       String
+  oldValue    Json?
+  newValue    Json?
+  policyVersion String?
+  reason      String?
+  createdAt   DateTime   @default(now())
+
+  @@index([candidateId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model IntegrationNotice {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connectionId String?
+  connection   IntegrationConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  kind         String
+  title        String
+  body         String?
+  dedupeKey    String
+  seenAt       DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, seenAt])
+}
+
+model LedgerImport {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dryRun    Boolean
+  report    Json
+  createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
 }

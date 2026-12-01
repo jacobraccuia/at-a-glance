@@ -13,6 +13,7 @@
     "prisma:deploy": "prisma migrate deploy",
     "seed": "tsx prisma/seed.ts",
     "ingest-token": "tsx src/scripts/issueIngestToken.ts",
+    "import-ledger": "tsx src/scripts/importLedger.ts",
     "test": "NODE_ENV=test vitest run"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
     "dotenv": "^16.4.5",
     "express": "^4.21.0",
     "express-session": "^1.18.0",
+    "google-auth-library": "^10.9.1",
     "openai": "^6.49.0",
     "pg": "^8.23.1",
     "prisma": "^5.20.0",

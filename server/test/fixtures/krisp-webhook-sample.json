@@ -1,0 +1,9 @@
+{
+  "event_id": "evt_sample_001",
+  "event_type": "transcript.created",
+  "meeting": {
+    "id": "019a4988d3f4755ea05e0ad1c5a1eaea",
+    "title": "Q3 Planning"
+  },
+  "_note": "Sanitized shape based on Krisp docs. Capture a real sample before locking additional fields."
+}

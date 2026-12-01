@@ -4,11 +4,19 @@ Meeting follow-through can push new tasks into Taskr. The other sections
 below are still planned, with the platform constraints that later phases
 have to respect.
 
-## Meeting ingest
+## Krisp (native)
+
+Server-side Krisp ingestion, review, and publication live under
+`/api/integrations`. Setup, cutover, and retention are in [krisp.md](krisp.md).
+Source evidence stays off ordinary tasks. A useful published title such as
+“Contact Blackstone” does not grant Talk access to the transcript.
+
+## Meeting ingest (legacy)
 
 Codex heartbeat `meeting-task-sweep` writes
 `outputs/meeting-follow-through/task-ledger.json`. After validation it runs
 `~/.codex/skills/meeting-task-sweep/scripts/push_new_tasks.py` on that file.
+Keep this path until the Krisp cutover checklist is done.
 
 - Method and path: `POST /api/ingest/meetings`
 - Live host, once this server build is deployed: `https://server-production-1374.up.railway.app/api/ingest/meetings`

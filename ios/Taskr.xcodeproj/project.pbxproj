@@ -10,6 +10,7 @@
 		A1000000000000000000001B /* TaskrWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* TaskrWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A1000000000000000000001E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D /* Assets.xcassets */; };
 		A10000000000000000000032 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000031 /* WebRTC */; };
+		A10000000000000000000042 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000041 /* GoogleSignIn */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +55,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000032 /* WebRTC in Frameworks */,
+				A10000000000000000000042 /* GoogleSignIn in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -111,6 +113,7 @@
 			name = Taskr;
 			packageProductDependencies = (
 				A10000000000000000000031 /* WebRTC */,
+				A10000000000000000000041 /* GoogleSignIn */,
 			);
 			productName = Taskr;
 			productReference = A10000000000000000000001 /* Taskr.app */;
@@ -156,6 +159,7 @@
 			mainGroup = A10000000000000000000005;
 			packageReferences = (
 				A10000000000000000000030 /* XCLocalSwiftPackageReference "Vendor/WebRTC" */,
+				A10000000000000000000040 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 			);
 			productRefGroup = A10000000000000000000004 /* Products */;
 			projectDirPath = "";
@@ -402,11 +406,27 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		A10000000000000000000040 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 8.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		A10000000000000000000031 /* WebRTC */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000030 /* XCLocalSwiftPackageReference "Vendor/WebRTC" */;
 			productName = WebRTC;
+		};
+		A10000000000000000000041 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000040 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

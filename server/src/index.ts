@@ -14,7 +14,10 @@ import { goalsRouter } from "./routes/goals.js";
 import { statsRouter } from "./routes/stats.js";
 import { assistantRouter } from "./routes/assistant.js";
 import { ingestRouter } from "./routes/ingest.js";
+import { krispWebhookRouter } from "./routes/integrations/krispWebhook.js";
+import { connectionsRouter } from "./routes/integrations/connections.js";
 import { branding } from "./config/branding.js";
+import { startIntegrationWorker } from "./lib/integrations/worker.js";
 
 const PgSessionStore = pgSession(session);
 
@@ -35,6 +38,10 @@ export function createApp() {
   const sessionPool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
   app.use(cors({ origin: process.env.WEB_ORIGIN ?? "http://localhost:5173", credentials: true }));
+
+  // Krisp webhook uses its own JSON limit and must not keep transcript bodies.
+  app.use("/api/integrations/krisp/webhook", krispWebhookRouter);
+
   app.use(express.json({ limit: "1mb" }));
   app.use(
     session({
@@ -65,19 +72,26 @@ export function createApp() {
   app.use("/api/stats", statsRouter);
   app.use("/api/assistant", assistantRouter);
   app.use("/api/ingest", ingestRouter);
+  app.use("/api/integrations", connectionsRouter);
+
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const appcastPath = path.join(__dirname, "../desktop/appcast.xml");
+  app.get("/desktop/appcast.xml", (_req, res) => {
+    res.type("application/xml");
+    res.sendFile(appcastPath);
+  });
 
   // Serve the built web app (React/Vite) from the same origin as the API.
   // This is what makes session cookies work reliably everywhere, including
   // Safari/iOS, which blocks third-party cookies across different sites --
   // splitting web and API onto separate domains broke login there.
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const webDistPath = path.join(__dirname, "../../web/dist");
   if (fs.existsSync(webDistPath)) {
     app.use(express.static(webDistPath));
     // SPA fallback: any GET that isn't an API route or a real static file
     // gets index.html, so client-side routes like /today work on refresh.
     app.get("*", (req, res, next) => {
-      if (req.path.startsWith("/api/")) {
+      if (req.path.startsWith("/api/") || req.path.startsWith("/desktop/")) {
         next();
         return;
       }
@@ -93,5 +107,6 @@ if (process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT) || 4000;
   app.listen(port, () => {
     console.log(`${branding.appName} server listening on http://localhost:${port}`);
+    startIntegrationWorker();
   });
 }

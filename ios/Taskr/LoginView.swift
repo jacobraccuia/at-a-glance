@@ -40,6 +40,13 @@ struct LoginView: View {
                 .buttonStyle(FillButtonStyle())
                 .disabled(busy || email.isEmpty || password.isEmpty)
 
+                GoogleSignInButton(busy: busy) {
+                    Task { await google() }
+                }
+                Text("No account yet? Google creates one.")
+                    .font(.footnote)
+                    .foregroundStyle(palette.muted)
+
                 Button(mode == "login" ? "Need an account? Register" : "Have an account? Log in") {
                     mode = mode == "login" ? "register" : "login"
                     error = nil
@@ -86,6 +93,18 @@ struct LoginView: View {
             } else {
                 try await model.register(email: email, password: password, displayName: displayName.isEmpty ? email : displayName)
             }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func google() async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            guard let token = try await GoogleAuth.signIn() else { return }
+            try await model.loginWithGoogle(idToken: token)
         } catch {
             self.error = error.localizedDescription
         }

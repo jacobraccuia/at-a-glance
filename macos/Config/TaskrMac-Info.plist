@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIconFile</key>
+	<string>Taskr</string>
+	<key>LSMultipleInstancesProhibited</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://server-production-1374.up.railway.app/desktop/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>5kJRlsgHDCoaboCDPFobkjMCmof+LPIs1wsDCXRbxNs=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>GIDClientID</key>
+	<string>856078218533-63m6a2ls55r9o208oea7ctked8tideer.apps.googleusercontent.com</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.taskr.mac</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>taskr</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>google</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.856078218533-63m6a2ls55r9o208oea7ctked8tideer</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

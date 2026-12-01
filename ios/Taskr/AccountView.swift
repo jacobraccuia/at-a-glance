@@ -54,6 +54,13 @@ struct AccountView: View {
                 Text("Account")
             }
 
+            Section("Integrations") {
+                NavigationLink("Meetings") {
+                    MeetingsView()
+                        .environmentObject(model)
+                }
+            }
+
             Section("Buckets") {
                 ForEach(buckets) { bucket in
                     BucketRenameRow(bucket: bucket, onRename: { name in

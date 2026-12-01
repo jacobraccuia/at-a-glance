@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "user": { "name": "Synthetic User", "timezone": "UTC" },
+  "scope": { "include": ["Business"], "exclude": [], "policy": "synthetic" },
+  "updated_at": "2026-12-01T00:00:00Z",
+  "scan": {
+    "last_successful_discovery": "2026-12-01",
+    "discovery_complete_for_window": true,
+    "meetings": [
+      {
+        "meeting_id": "mtg_synth_001",
+        "date": "2026-11-30T15:00:00Z",
+        "title": "Publisher sync",
+        "review_status": "reviewed",
+        "url": "https://example.test/meetings/mtg_synth_001"
+      },
+      {
+        "meeting_id": "mtg_synth_personal",
+        "date": "2026-11-29T12:00:00Z",
+        "title": "Personal appointment",
+        "review_status": "excluded_non_work"
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "id": "MT-9001",
+      "title": "Contact Blackstone",
+      "group": "my_actions",
+      "status": "open",
+      "owner": "Synthetic User",
+      "personal_owner": "Synthetic User",
+      "ownership_confidence": "explicit",
+      "priority": "normal",
+      "priority_basis": "stated next step",
+      "due_date": null,
+      "due_text": null,
+      "next_step": "Contact Blackstone",
+      "sources": [
+        {
+          "meeting_id": "mtg_synth_001",
+          "meeting_date": "2026-11-30",
+          "url": "https://example.test/meetings/mtg_synth_001",
+          "timestamp": "00:12:00",
+          "evidence": "I will contact Blackstone tomorrow."
+        }
+      ],
+      "user_notes": null
+    },
+    {
+      "id": "MT-9002",
+      "title": "Prepare acquisition offer for Blackstone",
+      "group": "needs_review",
+      "status": "open",
+      "owner": "unknown",
+      "ownership_confidence": "proposal",
+      "priority": "high",
+      "priority_basis": "sensitive",
+      "due_date": null,
+      "due_text": null,
+      "next_step": "Decide whether to prepare an offer",
+      "sources": [
+        {
+          "meeting_id": "mtg_synth_001",
+          "meeting_date": "2026-11-30",
+          "url": "https://example.test/meetings/mtg_synth_001",
+          "timestamp": "00:20:00",
+          "evidence": "Maybe we should prepare an acquisition offer for Blackstone."
+        }
+      ],
+      "user_notes": null
+    },
+    {
+      "id": "MT-9003",
+      "title": "Justin will send the deck",
+      "group": "waiting",
+      "status": "open",
+      "owner": "Justin",
+      "ownership_confidence": "explicit",
+      "priority": "normal",
+      "priority_basis": "other person",
+      "due_date": null,
+      "due_text": "Friday",
+      "next_step": "Wait for Justin's deck",
+      "sources": [],
+      "user_notes": null
+    }
+  ],
+  "history": []
+}

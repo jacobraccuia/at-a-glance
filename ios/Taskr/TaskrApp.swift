@@ -1,3 +1,4 @@
+import GoogleSignIn
 import SwiftUI
 import UserNotifications
 
@@ -18,8 +19,12 @@ struct TaskrApp: App {
                 .environment(\.palette, model.screenPalette)
                 .tint(model.screenPalette.accent)
                 .task { await model.restore() }
-                .onOpenURL { model.open($0) }
+                .onOpenURL { url in
+                    if GIDSignIn.sharedInstance.handle(url) { return }
+                    model.open(url)
+                }
                 .onAppear {
+                    GoogleAuth.configure()
                     TalkLaunch.model = model
                     TalkLaunch.consume()
                     MorningNudge.install { action, id in
