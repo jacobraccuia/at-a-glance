@@ -3,6 +3,7 @@ import { PERSONALITIES } from "../src/config/personalities.js";
 import { freshLiveState, reduceLiveEvent } from "../src/lib/assistant/live/events.js";
 import { acceptMemory } from "../src/lib/assistant/live/memory.js";
 import { estimateLiveUsd, MONTHLY_BUDGET_USD } from "../src/lib/assistant/live/pricing.js";
+import { backendInstructions, liveInstructions } from "../src/lib/assistant/live/prompts.js";
 import { isHypotheticalTitle, issueDropToken, takeDropToken } from "../src/lib/assistant/live/tools.js";
 
 describe("live pricing", () => {
@@ -48,6 +49,26 @@ describe("live safeguards", () => {
     expect(acceptMemory({ kind: "pattern", text: "The dishes task is completed", source: "inferred" })).toBe(false);
     expect(acceptMemory({ kind: "pattern", text: "I am overwhelmed today", source: "inferred" })).toBe(false);
     expect(acceptMemory({ kind: "interest", text: "I want to write a book", source: "stated" })).toBe(true);
+  });
+});
+
+describe("live modes", () => {
+  const puck = PERSONALITIES[0];
+
+  it("tells Add to create the list and stop talking", () => {
+    const spoken = liveInstructions(puck, "task", "add");
+    const backend = backendInstructions({
+      personality: puck,
+      todayISO: "2026-11-26",
+      timezone: "America/Los_Angeles",
+      bucketNames: ["Main"],
+      memoryPacket: "",
+      mode: "add",
+    });
+    expect(spoken).toContain("Do not ask permission");
+    expect(spoken).toContain("Those were added");
+    expect(spoken).not.toContain("Wait a beat");
+    expect(backend).toContain("call create_task for every item");
   });
 });
 

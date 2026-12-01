@@ -4,36 +4,55 @@ struct TaskBoardView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.palette) private var palette
     @Binding var view: BoardView
-    @State private var tasks: [TaskItem] = []
-    @State private var occurrences: [TaskOccurrence] = []
-    @State private var tomorrowTasks: [TaskItem] = []
-    @State private var tomorrowOccurrences: [TaskOccurrence] = []
+    /// Last payload per view. A tab switch paints this, then refreshes behind it.
+    private struct BoardCache {
+        var tasks: [TaskItem] = []
+        var occurrences: [TaskOccurrence] = []
+        var tomorrowTasks: [TaskItem] = []
+        var tomorrowOccurrences: [TaskOccurrence] = []
+        var finished: [TaskItem] = []
+    }
+    @State private var store: [String: BoardCache] = [:]
+    @State private var fetchGen: [String: Int] = [:]
     @State private var buckets: [Bucket] = []
     @State private var search = ""
     @State private var statusFilter = ""
     @State private var filtersOpen = false
     @State private var searchOpen = false
     @State private var error: String?
-    @State private var loading = true
     @State private var detail: TaskItem?
+    @State private var recentOpen = false
+    @AppStorage("taskr.doneOpen") private var doneOpen = true
+
+    private var tasks: [TaskItem] { shown.tasks }
+    private var occurrences: [TaskOccurrence] { shown.occurrences }
+    private var tomorrowTasks: [TaskItem] { shown.tomorrowTasks }
+    private var tomorrowOccurrences: [TaskOccurrence] { shown.tomorrowOccurrences }
 
     /// Last item in the bucket menu. Not a real bucket id.
     private static let archiveSpot = "__archive"
     private var showingArchive: Bool { model.bucketSpot == Self.archiveSpot }
 
     private var pending: [TaskItem] {
-        let hideDone = statusFilter != "completed" && (model.hideFinished || view == .all)
-        let open = hideDone ? tasks.filter { $0.status != .completed } : tasks
+        let open = statusFilter == "completed" ? tasks : tasks.filter { $0.status != .completed }
         let listed = view == .today ? open.filter { $0.status == .active } : open
         return listed.filter { inSpot($0.bucketId) }
     }
-    private var completed: [TaskItem] {
-        view == .today && !model.hideFinished ? tasks.filter { $0.status == .completed && inSpot($0.bucketId) } : []
+    /// Finished tasks for this list. Shown in the Done bucket even when Hide finished is on.
+    private var finishedHere: [TaskItem] {
+        guard statusFilter != "completed" else { return [] }
+        let rows = shown.finished.filter { task in
+            guard inSpot(task.bucketId), task.status == .completed else { return false }
+            if !search.isEmpty && !task.title.localizedCaseInsensitiveContains(search) { return false }
+            if view == .all { return true }
+            return place(of: task) == view
+        }
+        return rows.sorted { ($0.completedAt ?? "") > ($1.completedAt ?? "") }
     }
     private var pendingOccurrences: [TaskOccurrence] {
         occurrences.filter { item in
             guard inSpot(item.task?.bucketId) else { return false }
-            if model.hideFinished && item.status == .completed { return false }
+            if item.status == .completed { return false }
             return item.status == .pending || view != .today
         }
     }
@@ -79,8 +98,52 @@ struct TaskBoardView: View {
         return .later
     }
 
-    private var completedOccurrences: [TaskOccurrence] {
-        view == .today && !model.hideFinished ? occurrences.filter { $0.status == .completed && inSpot($0.task?.bucketId) } : []
+    private var finishedOccurrences: [TaskOccurrence] {
+        guard statusFilter != "completed", view == .today || view == .all else { return [] }
+        return occurrences.filter { $0.status == .completed && inSpot($0.task?.bucketId) }
+    }
+
+    /// Finished tasks sit in their own card. Hide finished does not remove it.
+    @ViewBuilder
+    private var doneBucket: some View {
+        if !finishedHere.isEmpty || !finishedOccurrences.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.22)) { doneOpen.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(palette.success)
+                        Text("Done")
+                            .font(.headline)
+                            .foregroundStyle(palette.ink)
+                        Text("\(finishedHere.count + finishedOccurrences.count)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.muted)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.muted)
+                            .rotationEffect(.degrees(doneOpen ? 0 : -90))
+                    }
+                }
+                .buttonStyle(.plain)
+                if doneOpen {
+                    ForEach(finishedHere) { task in
+                        TaskRowView(task: task, place: view == .all ? place(of: task) : view, onChange: { await reload() }, onOpen: { detail = task })
+                    }
+                    ForEach(finishedOccurrences) { item in
+                        OccurrenceRowView(occurrence: item, onChange: { await reload() })
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border))
+            .padding(.top, 8)
+        }
     }
 
     /// Bucket pages are a local filter. The list was already loaded.
@@ -102,11 +165,11 @@ struct TaskBoardView: View {
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(palette.danger)
                     }
-                    if loading && tasks.isEmpty {
+                    if !hasRows {
                         ProgressView()
                     }
                     if view == .all {
-                        if !loading && horizonStacks.isEmpty {
+                        if hasRows && horizonStacks.isEmpty {
                             Text("Nothing here.").foregroundStyle(palette.muted)
                         }
                         ForEach(Array(horizonStacks.enumerated()), id: \.element.id) { index, stack in
@@ -118,17 +181,17 @@ struct TaskBoardView: View {
                                     .foregroundStyle(palette.muted)
                             }
                             ForEach(stack.tasks) { task in
-                                TaskRowView(task: task, onChange: { await reload() }, onOpen: { detail = task })
+                                TaskRowView(task: task, place: stack.horizon, onChange: { await reload() }, onOpen: { detail = task })
                             }
                         }
                     } else {
                     ForEach(pending) { task in
-                        TaskRowView(task: task, onChange: { await reload() }, onOpen: { detail = task })
+                        TaskRowView(task: task, place: view == .all ? .today : view, onChange: { await reload() }, onOpen: { detail = task })
                     }
                     ForEach(pendingOccurrences) { item in
                         OccurrenceRowView(occurrence: item, onChange: { await reload() })
                     }
-                    if !loading && pending.isEmpty && pendingOccurrences.isEmpty && completed.isEmpty && completedOccurrences.isEmpty {
+                    if hasRows && pending.isEmpty && pendingOccurrences.isEmpty && tomorrowPending.isEmpty && finishedHere.isEmpty && finishedOccurrences.isEmpty {
                         Text(view == .today ? "Nothing for today." : "Nothing here.").foregroundStyle(palette.muted)
                     }
                     if view == .today && (!tomorrowPending.isEmpty || !tomorrowPendingOccurrences.isEmpty) {
@@ -136,29 +199,19 @@ struct TaskBoardView: View {
                             .font(.headline)
                             .padding(.top, 16)
                         ForEach(tomorrowPending) { task in
-                            TaskRowView(task: task, onChange: { await reload() }, onOpen: { detail = task })
+                            TaskRowView(task: task, place: .tomorrow, onChange: { await reload() }, onOpen: { detail = task })
                         }
                         ForEach(tomorrowPendingOccurrences) { item in
                             OccurrenceRowView(occurrence: item, onChange: { await reload() })
                         }
                     }
-                    if view == .today && (!completed.isEmpty || !completedOccurrences.isEmpty) {
-                        DisclosureGroup("\(completed.count + completedOccurrences.count) done") {
-                            ForEach(completed) { task in
-                                TaskRowView(task: task, onChange: { await reload() }, onOpen: { detail = task })
-                            }
-                            ForEach(completedOccurrences) { item in
-                                OccurrenceRowView(occurrence: item, onChange: { await reload() })
-                            }
-                        }
-                        .tint(palette.muted)
-                        .padding(.top, 8)
                     }
-                    }
+                    doneBucket
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 200)
+            .animation(nil, value: view)
         }
         .task(id: loadKey) { await reload() }
         .toolbar(.hidden, for: .navigationBar)
@@ -169,6 +222,11 @@ struct TaskBoardView: View {
         }
         .sheet(item: $detail) { task in
             TaskDetailSheet(task: task) { await reload() }
+        }
+        .sheet(isPresented: $recentOpen) {
+            RecentMovesSheet { await reload() }
+                .environmentObject(model)
+                .environment(\.palette, palette)
         }
     }
 
@@ -184,6 +242,48 @@ struct TaskBoardView: View {
 
     private var loadKey: String {
         "\(view.rawValue)|\(search)|\(statusFilter)|\(model.boardRevision)"
+    }
+
+    private var cacheKey: String {
+        cacheKey(for: view, search: search, status: statusFilter)
+    }
+
+    private func cacheKey(for target: BoardView, search: String, status: String) -> String {
+        "\(target.rawValue)|\(search)|\(status)"
+    }
+
+    /// Saved list for this tab, or a cut of the other tab so the first switch is not blank.
+    private var shown: BoardCache {
+        if let hit = store[cacheKey] { return hit }
+        return seed(for: view) ?? BoardCache()
+    }
+
+    private var hasRows: Bool {
+        store[cacheKey] != nil || seed(for: view) != nil
+    }
+
+    private func seed(for target: BoardView) -> BoardCache? {
+        guard search.isEmpty, statusFilter.isEmpty else { return nil }
+        if target == .today, let all = store[cacheKey(for: .all, search: "", status: "")] {
+            var snap = BoardCache()
+            snap.tasks = all.tasks.filter { place(of: $0) == .today }
+            snap.tomorrowTasks = all.tasks.filter { place(of: $0) == .tomorrow && $0.status == .active }
+            snap.finished = all.finished
+            return snap
+        }
+        if target == .all {
+            var rows: [TaskItem] = []
+            for name in [BoardView.today, .tomorrow, .nextWeek, .later] {
+                guard let snap = store[cacheKey(for: name, search: "", status: "")] else { continue }
+                rows.append(contentsOf: snap.tasks)
+                rows.append(contentsOf: snap.tomorrowTasks)
+            }
+            var seen = Set<String>()
+            rows = rows.filter { seen.insert($0.id).inserted }
+            if rows.isEmpty { return nil }
+            return BoardCache(tasks: rows)
+        }
+        return nil
     }
 
     private var filtersOn: Bool {
@@ -215,6 +315,9 @@ struct TaskBoardView: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(palette.ink)
                 Spacer(minLength: 8)
+                headerCircle("clock.arrow.circlepath", "Recent", on: recentOpen) {
+                    recentOpen = true
+                }
                 headerCircle("magnifyingglass", "Search", on: searchOpen || !search.isEmpty) {
                     searchOpen.toggle()
                 }
@@ -330,35 +433,63 @@ struct TaskBoardView: View {
     }
 
     private func reload() async {
-        loading = true
-        defer { loading = false }
-        var query = ["view": view.rawValue]
-        if !search.isEmpty { query["search"] = search }
-        if view == .all && !statusFilter.isEmpty { query["status"] = statusFilter }
+        await load(view, search: search, status: statusFilter, sibling: true)
+    }
+
+    /// Writes one view's cache. The screen keeps the previous list until this returns.
+    private func load(_ target: BoardView, search targetSearch: String, status targetStatus: String, sibling: Bool) async {
+        let key = cacheKey(for: target, search: targetSearch, status: targetStatus)
+        let gen = (fetchGen[key] ?? 0) + 1
+        fetchGen[key] = gen
+        var query = ["view": target.rawValue]
+        if !targetSearch.isEmpty { query["search"] = targetSearch }
+        if target == .all && !targetStatus.isEmpty { query["status"] = targetStatus }
         let qs = query.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0.value)" }.joined(separator: "&")
         do {
-            if view.usesHorizonPayload {
+            var snap = BoardCache()
+            if target.usesHorizonPayload {
                 let payload: TodayPayload = try await model.api.get("tasks?\(qs)")
-                tasks = payload.tasks
-                occurrences = payload.occurrences
+                snap.tasks = payload.tasks
+                snap.occurrences = payload.occurrences
             } else {
-                tasks = try await model.api.get("tasks?\(qs)")
-                occurrences = []
+                snap.tasks = try await model.api.get("tasks?\(qs)")
             }
-            buckets = try await model.api.get("buckets")
-            syncTint()
-            if view == .today {
-                if let soon: TodayPayload = try? await model.api.get("tasks?view=tomorrow") {
-                    tomorrowTasks = soon.tasks
-                    tomorrowOccurrences = soon.occurrences
+            let nextBuckets: [Bucket] = try await model.api.get("buckets")
+            if target == .today, let soon: TodayPayload = try? await model.api.get("tasks?view=tomorrow") {
+                snap.tomorrowTasks = soon.tasks
+                snap.tomorrowOccurrences = soon.occurrences
+            }
+            if targetStatus != "completed" {
+                snap.finished = (try? await model.api.get("tasks?status=completed")) ?? []
+            }
+            guard fetchGen[key] == gen else { return }
+            store[key] = snap
+            let visible = target == view && targetSearch == search && targetStatus == statusFilter
+            if visible {
+                buckets = nextBuckets
+                syncTint()
+                error = nil
+                if target == .today {
+                    TodayGlance.publish(tasks: snap.tasks, occurrences: snap.occurrences, accentHex: model.accentHex)
                 }
-                TodayGlance.publish(tasks: tasks, occurrences: occurrences, accentHex: model.accentHex)
-            } else {
-                tomorrowTasks = []
-                tomorrowOccurrences = []
             }
-            error = nil
+            if sibling && targetSearch.isEmpty && targetStatus.isEmpty && (target == .today || target == .all) {
+                let other: BoardView = target == .today ? .all : .today
+                if store[cacheKey(for: other, search: "", status: "")] == nil {
+                    await load(other, search: "", status: "", sibling: false)
+                }
+            }
+            guard fetchGen[key] == gen else { return }
+            if target == .all && targetSearch.isEmpty && targetStatus.isEmpty {
+                await DueAlerts.schedule(snap.tasks, accountTimeZone: model.user?.timezone)
+            } else if visible {
+                await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+            }
+        } catch is CancellationError {
+            return
         } catch {
+            if let url = error as? URLError, url.code == .cancelled { return }
+            guard fetchGen[key] == gen, target == view else { return }
             self.error = error.localizedDescription
         }
     }

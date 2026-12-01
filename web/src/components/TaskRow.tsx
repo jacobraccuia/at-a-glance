@@ -5,7 +5,24 @@ import { useCelebrate } from "../hooks/useCelebrate";
 import { useSwipeRow } from "../hooks/useSwipeRow";
 import { DoneSparkles } from "./DoneSparkles";
 import { TaskEditPanel } from "./TaskEditPanel";
-import { CheckIcon, SnoozeIcon, ArchiveIcon } from "./icons";
+import { CheckIcon, SnoozeIcon, ArchiveIcon, DropIcon } from "./icons";
+import { pushRecent } from "../recent";
+
+type Place = "today" | "tomorrow" | "nextWeek" | "later";
+
+const PLACE_LABEL: Record<Place, string> = {
+  today: "Today",
+  tomorrow: "Tomorrow",
+  nextWeek: "Upcoming",
+  later: "Later",
+};
+
+function nextPlaces(place: Place): Place[] {
+  if (place === "today") return ["tomorrow", "nextWeek", "later"];
+  if (place === "tomorrow") return ["nextWeek", "later"];
+  if (place === "nextWeek") return ["later"];
+  return [];
+}
 
 interface Props {
   task: Task;
@@ -22,6 +39,8 @@ interface Props {
   /** All buckets already names the place, so the row chip is just noise. */
   showBucket?: boolean;
   onCommitChange?: (committed: boolean) => void;
+  /** Where this row already sits. A right swipe offers the next place. */
+  place?: Place;
 }
 
 export function TaskRow({
@@ -36,6 +55,7 @@ export function TaskRow({
   startDetailsOpen = false,
   showBucket = true,
   onCommitChange,
+  place = "today",
 }: Props) {
   const isDone = task.status === "completed";
   const span = isDone ? doneIn(task.createdAt, task.completedAt) : null;
@@ -55,17 +75,60 @@ export function TaskRow({
     window.setTimeout(run, 1100);
   }
 
-  // A long swipe left archives. A long swipe right is Tomorrow, and further is Next week.
-  // A short swipe snaps back so it can still change buckets.
+  const ahead = nextPlaces(place);
+  function go(target: Place) {
+    act(PLACE_LABEL[target], () => {
+      pushRecent({
+        taskId: task.id,
+        title: task.title,
+        action: `Moved to ${PLACE_LABEL[target]}`,
+        undo: { kind: "horizon", horizon: place },
+      });
+      onMove(target);
+    });
+  }
+  function placeAt(stageName: string): Place | undefined {
+    if (ahead.length >= 3) {
+      if (stageName === "right-far") return ahead[2];
+      if (stageName === "right-mid") return ahead[1];
+      if (stageName === "right-near") return ahead[0];
+      return ahead[0];
+    }
+    if (stageName === "right-far") return ahead[1] ?? ahead[0];
+    return ahead[0];
+  }
+  // A short swipe left archives. A long swipe left deletes.
+  // A right swipe walks the places further out. Today has three.
   const { dragX, dragging, stage, handlers } = useSwipeRow({
     disabled: isDone || poof || Boolean(stamp),
+    allowRight: ahead.length > 0,
+    zones: ahead.length >= 3 ? 3 : 2,
     onCommitChange,
-    onSwipeLeft: () => act("Archived", onArchive),
-    onSwipeRightNear: () => act("Tomorrow", () => onMove("tomorrow")),
-    onSwipeRightFar: () => act("Upcoming", () => onMove("nextWeek")),
+    onSwipeLeft: () =>
+      act("Archived", () => {
+        pushRecent({ taskId: task.id, title: task.title, action: "Archived", undo: { kind: "reopen" } });
+        onArchive();
+      }),
+    onSwipeLeftFar: () =>
+      act("Deleted", () => {
+        pushRecent({ taskId: task.id, title: task.title, action: "Deleted", undo: { kind: "reopen" } });
+        onDrop();
+      }),
+    onSwipeRightNear: ahead[0] ? () => go(ahead[0]) : undefined,
+    onSwipeRightMid: ahead.length >= 3 && ahead[1] ? () => go(ahead[1]) : undefined,
+    onSwipeRightFar: () => {
+      const target = placeAt("right-far");
+      if (target) go(target);
+    },
   });
-  const rightLabel = stage === "right-far" ? "Upcoming" : "Tomorrow";
-  const swipeClass = stage === "right-far" ? " armed later" : stage === "right-near" ? " armed tomorrow" : "";
+  const rightPlace = ahead.length ? placeAt(stage) : undefined;
+  const rightLabel = rightPlace ? PLACE_LABEL[rightPlace] : "";
+  const leftDeletes = stage === "left-far";
+  const swipeClass =
+    stage === "right-far" && ahead.length >= 3 ? " armed furthest"
+    : stage === "right-far" || stage === "right-mid" ? " armed later"
+    : stage === "right-near" ? " armed tomorrow"
+    : "";
 
   return (
     <li className={`task-row${isDone ? " done" : ""}${poof ? " poof" : ""}${stamp ? " stamped" : ""}`}>
@@ -85,9 +148,9 @@ export function TaskRow({
               <SnoozeIcon />
               <span>{rightLabel}</span>
             </div>
-            <div className={`swipe-bg-side swipe-bg-right swipe-action-archive${stage === "left" ? " armed" : ""}`}>
-              <ArchiveIcon />
-              <span>Archive</span>
+            <div className={`swipe-bg-side swipe-bg-right ${leftDeletes ? "swipe-action-delete" : "swipe-action-archive"}${stage === "left" || leftDeletes ? " armed" : ""}`}>
+              {leftDeletes ? <DropIcon /> : <ArchiveIcon />}
+              <span>{leftDeletes ? "Delete" : "Archive"}</span>
             </div>
           </div>
         )}

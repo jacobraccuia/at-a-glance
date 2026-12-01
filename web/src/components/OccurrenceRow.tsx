@@ -22,6 +22,7 @@ export function OccurrenceRow({ occurrence, onComplete, onUndo }: Props) {
   const { dragX, dragging, stage, handlers } = useSwipeRow({
     disabled: isDone || poof,
     onSwipeLeft: celebrate,
+    onSwipeLeftFar: celebrate,
   });
 
   return (
@@ -34,7 +35,7 @@ export function OccurrenceRow({ occurrence, onComplete, onUndo }: Props) {
         {!isDone && (
           <div className="swipe-bg">
             <div className="swipe-bg-side swipe-bg-left" />
-            <div className={`swipe-bg-side swipe-bg-right swipe-action-complete${stage === "left" ? " armed" : ""}`}>
+            <div className={`swipe-bg-side swipe-bg-right swipe-action-complete${stage === "left" || stage === "left-far" ? " armed" : ""}`}>
               <CheckIcon />
               <span>Done</span>
             </div>

@@ -69,6 +69,7 @@ final class APIClient {
     private func send<T: Decodable>(_ method: String, path: String, body: (any Encodable)?) async throws -> T {
         var request = URLRequest(url: url(path))
         request.httpMethod = method
+        request.timeoutInterval = 25
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))

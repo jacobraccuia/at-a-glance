@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct TaskrApp: App {
@@ -6,6 +7,7 @@ struct TaskrApp: App {
     @Environment(\.scenePhase) private var scenePhase
     private let wired: Bool = {
         TaskActivity.wire()
+        MorningNudge.register()
         return true
     }()
 
@@ -20,15 +22,20 @@ struct TaskrApp: App {
                 .onAppear {
                     TalkLaunch.model = model
                     TalkLaunch.consume()
-                    MorningNudge.install { action, easyId in
+                    MorningNudge.install { action, id in
+                        if action == UNNotificationDismissActionIdentifier { return }
+                        if action == DueAlerts.completeAction, let id, !id.isEmpty {
+                            Task { await completeFromAlert(id) }
+                            return
+                        }
                         if action == "talk" {
                             model.link = .talk
-                        } else if action == "start", let easyId, !easyId.isEmpty {
-                            model.link = .task(easyId)
+                        } else if action == "start", let id, !id.isEmpty {
+                            model.link = .task(id)
                             let hex = model.accentHex
-                            Task { await TaskActivity.begin(taskId: easyId, accentHex: hex) }
-                        } else if let easyId, !easyId.isEmpty {
-                            model.link = .task(easyId)
+                            Task { await TaskActivity.begin(taskId: id, accentHex: hex) }
+                        } else if let id, !id.isEmpty {
+                            model.link = .task(id)
                         } else {
                             model.link = .today
                         }
@@ -52,8 +59,23 @@ struct TaskrApp: App {
 
     private func wake() async {
         MorningNudge.markOpened()
-        if MorningNudge.enabled { _ = await MorningNudge.requestPermission() }
+        if MorningNudge.enabled || DueAlerts.enabled { _ = await MorningNudge.requestPermission() }
         await TodayGlance.refresh(api: model.api, accentHex: model.accentHex)
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+    }
+
+    private func completeFromAlert(_ id: String) async {
+        let done: Bool
+        do {
+            try await model.api.postVoid("tasks/\(id)/complete")
+            done = true
+        } catch {
+            done = await LiveTaskRemote.complete(id)
+        }
+        guard done else { return }
+        await LiveTaskControls.end(taskId: id)
+        model.boardRevision += 1
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
     }
 }
 

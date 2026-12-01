@@ -18,13 +18,13 @@ interface LiveConversation {
 }
 
 const PHASE_LABEL: Record<Phase, string> = {
-  connecting: "Starting",
-  listening: "Listening",
-  speaking: "Listening",
-  thinking: "Listening",
-  reconnecting: "Starting",
+  connecting: "Connecting",
+  listening: "You can talk",
+  speaking: "Puck is talking",
+  thinking: "Adding them",
+  reconnecting: "Connecting",
   ended: "Ended",
-  failed: "Connection failed",
+  failed: "Voice is down",
 };
 
 interface HeldMic {
@@ -191,6 +191,7 @@ export function LiveSheet() {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  const [callMode, setCallMode] = useState<"add" | "talk">(() => (localStorage.getItem("taskr.callMode") === "talk" ? "talk" : "add"));
   const [level, setLevel] = useState(0);
   const [generation, setGeneration] = useState(0);
   const desiredId = useRef<string | null>(null);
@@ -250,7 +251,7 @@ export function LiveSheet() {
         window.clearTimeout(speakTimer);
         speakTimer = window.setTimeout(() => setPhase("listening"), 1200);
       } else if (event.type === "session.input_transcript.delta") {
-        setPhase("listening");
+        setPhase((current) => (current === "speaking" ? current : "listening"));
         appendSpoken("user", event.delta ?? "");
       } else if (event.type === "session.delegation.created") {
         setPhase("thinking");
@@ -309,7 +310,7 @@ export function LiveSheet() {
       }
       const answer = await api.post<{ sdp: string; sessionId: string; personalityId: string }>(
         "/assistant/live/sessions",
-        { sdp: pc.localDescription?.sdp ?? "", conversationId: id },
+        { sdp: pc.localDescription?.sdp ?? "", conversationId: id, mode: callMode },
       );
       if (cancelled) {
         await api.delete(`/assistant/live/sessions/${answer.sessionId}`).catch(() => undefined);
@@ -395,7 +396,7 @@ export function LiveSheet() {
       stopMedia();
       void endServer();
     };
-  }, [open, generation, closeSession, loadConversation]);
+  }, [open, generation, closeSession, loadConversation, callMode]);
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
@@ -416,8 +417,9 @@ export function LiveSheet() {
           <PersonaOrb name={personality} level={level} live={phase === "listening" || phase === "speaking" || phase === "thinking"} speaking={phase === "speaking"} mini />
           <strong>{personality}</strong>
         </button>
-        <button type="button" className="voice-sheet-close" onClick={closeSession} aria-label="Close">
-          ✕
+        <span className="voice-minibar-status">{phase === "listening" && level > 0.12 ? "Hearing you" : PHASE_LABEL[phase]}</span>
+        <button type="button" className="voice-sheet-pill" onClick={closeSession}>
+          End
         </button>
       </div>
     );
@@ -461,6 +463,7 @@ export function LiveSheet() {
       const result = await api.post<{ message: ChatMessage; tasksChanged: boolean }>("/assistant/live/text", {
         text,
         conversationId,
+        mode: callMode,
       });
       setMessages((current) => [...current, result.message]);
       if (result.tasksChanged) window.dispatchEvent(new CustomEvent("taskr-tasks-changed"));
@@ -495,14 +498,19 @@ export function LiveSheet() {
               </h2>
             </div>
             <div className="voice-sheet-actions">
-              <button type="button" className="voice-sheet-text-btn" onClick={onNew}>
-                New
+              <div className="voice-mode" role="group" aria-label="Call mode">
+                <button type="button" className={callMode === "add" ? "on" : ""} onClick={() => { localStorage.setItem("taskr.callMode", "add"); setCallMode("add"); }}>
+                  Add
+                </button>
+                <button type="button" className={callMode === "talk" ? "on" : ""} onClick={() => { localStorage.setItem("taskr.callMode", "talk"); setCallMode("talk"); }}>
+                  Talk
+                </button>
+              </div>
+              <button type="button" className="voice-sheet-pill" onClick={() => setMinimized(true)}>
+                Hide
               </button>
-              <button type="button" className="voice-sheet-close" onClick={() => setMinimized(true)} aria-label="Minimize">
-                ▾
-              </button>
-              <button type="button" className="voice-sheet-close" onClick={closeSession} aria-label="Close">
-                ✕
+              <button type="button" className="voice-sheet-pill" onClick={closeSession}>
+                End
               </button>
             </div>
           </div>
@@ -521,7 +529,7 @@ export function LiveSheet() {
           level={level}
           live={phase === "listening" || phase === "speaking" || phase === "thinking"}
           speaking={phase === "speaking"}
-          label={phase === "failed" ? PHASE_LABEL.failed : phase === "listening" || phase === "speaking" || phase === "thinking" ? "Listening" : "Connecting"}
+          label={phase === "listening" && level > 0.12 ? "Hearing you" : PHASE_LABEL[phase]}
         />
         {phase === "speaking" && (
           <button type="button" className="persona-stop" onClick={interrupt}>

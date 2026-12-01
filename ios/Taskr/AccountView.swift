@@ -11,6 +11,11 @@ struct AccountView: View {
     @State private var error: String?
     @State private var nudgeDenied = false
     @State private var nudgeTime = MorningNudge.timeDate
+    @State private var dueLead = DueAlerts.leadMinutes
+    @State private var defaultOn = DueAlerts.defaultMinutes != nil
+    @State private var defaultTime = DueAlerts.defaultTimeDate
+    @State private var calendarOn = TaskrCalendar.enabled
+    @State private var calendarDenied = false
     @State private var assistantChoices = AssistantChoice.builtin
     @State private var personalityId = "puck"
     @State private var focus = "task"
@@ -19,9 +24,20 @@ struct AccountView: View {
     @State private var memories: [MemoryRow] = []
     @State private var voiceUsage: UsageRow?
     @State private var personalityError: String?
+    @State private var recentOpen = false
 
     var body: some View {
         List {
+            Section {
+                Button {
+                    recentOpen = true
+                } label: {
+                    Label("Recent", systemImage: "clock.arrow.circlepath")
+                }
+            } footer: {
+                Text("Swipe moves, archives, and deletes. Put back sends the task where it was.")
+            }
+
             Section {
                 Text(model.user?.isGuest == true ? "Guest" : (model.user?.displayName ?? ""))
                     .foregroundStyle(palette.muted)
@@ -141,6 +157,39 @@ struct AccountView: View {
                 }
             }
 
+            Section("Alerts") {
+                Toggle("Timed alerts", isOn: Binding(
+                    get: { DueAlerts.enabled },
+                    set: { on in
+                        DueAlerts.enabled = on
+                        Task { await applyDue(on) }
+                    }
+                ))
+                Picker("Notify", selection: $dueLead) {
+                    ForEach(DueAlerts.leadChoices) { choice in
+                        Text(choice.label).tag(choice.minutes)
+                    }
+                }
+                Toggle("Default time for a date", isOn: $defaultOn)
+                if defaultOn {
+                    DatePicker("At", selection: $defaultTime, displayedComponents: .hourAndMinute)
+                }
+                Toggle("Taskr calendar", isOn: $calendarOn)
+                Text("A clock on a task gets an alert and a calendar event. A date with no clock stays quiet unless a default time is on. The task still shows the day only. Calendar changes stay in Calendar.")
+                    .font(.footnote)
+                    .foregroundStyle(palette.muted)
+                if nudgeDenied {
+                    Text("Notifications are off in Settings.")
+                        .font(.footnote)
+                        .foregroundStyle(palette.danger)
+                }
+                if calendarDenied {
+                    Text("Calendar access is off in Settings.")
+                        .font(.footnote)
+                        .foregroundStyle(palette.danger)
+                }
+            }
+
             if let error {
                 Text(error).foregroundStyle(palette.danger).font(.footnote)
             }
@@ -154,6 +203,14 @@ struct AccountView: View {
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: 200)
+        }
+        .sheet(isPresented: $recentOpen) {
+            RecentMovesSheet { }
+                .environmentObject(model)
+                .environment(\.palette, palette)
+        }
         .task { await load() }
         .onChange(of: focus) { _, value in
             guard focusReady, value != savedFocus else { return }
@@ -162,6 +219,28 @@ struct AccountView: View {
         .onChange(of: nudgeTime) { _, date in
             MorningNudge.minutesFromMidnight = MorningNudge.minutes(from: date)
             Task { await TodayGlance.refresh(api: model.api, accentHex: model.accentHex) }
+        }
+        .onChange(of: dueLead) { _, minutes in
+            DueAlerts.leadMinutes = minutes
+            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone) }
+        }
+        .onChange(of: defaultOn) { _, on in
+            if on {
+                DueAlerts.defaultMinutes = DueAlerts.defaultMinutes ?? 15 * 60
+                defaultTime = DueAlerts.defaultTimeDate
+            } else {
+                DueAlerts.defaultMinutes = nil
+            }
+            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone) }
+        }
+        .onChange(of: defaultTime) { _, date in
+            guard defaultOn else { return }
+            DueAlerts.defaultMinutes = DueAlerts.minutes(from: date)
+            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone) }
+        }
+        .onChange(of: calendarOn) { _, on in
+            TaskrCalendar.enabled = on
+            Task { await applyCalendar() }
         }
     }
 
@@ -181,6 +260,7 @@ struct AccountView: View {
         focusReady = true
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         nudgeDenied = settings.authorizationStatus == .denied
+        calendarDenied = TaskrCalendar.isDenied
     }
 
     private func saveFocus(_ value: String) async {
@@ -221,6 +301,19 @@ struct AccountView: View {
             nudgeDenied = !ok
         }
         await TodayGlance.refresh(api: model.api, accentHex: model.accentHex)
+    }
+
+    private func applyDue(_ on: Bool) async {
+        if on {
+            let ok = await MorningNudge.requestPermission()
+            nudgeDenied = !ok
+        }
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+    }
+
+    private func applyCalendar() async {
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+        calendarDenied = TaskrCalendar.isDenied
     }
 
     private func createBucket() async {

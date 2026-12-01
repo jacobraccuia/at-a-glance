@@ -16,7 +16,7 @@ import {
 import type { HorizonName } from "../../horizons.js";
 
 const MUTATIONS = new Set(["create_task", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
-export const MAX_MUTATIONS_PER_DELEGATION = 5;
+export const MAX_MUTATIONS_PER_DELEGATION = 12;
 
 const dropTokens = new Map<string, { userId: string; taskId: string; expires: number }>();
 const callCache = new Map<string, string>();
@@ -252,7 +252,7 @@ export const LIVE_TOOLS = [
     minutes: { type: "integer" },
     bucketName: { type: "string" },
   }),
-  fn("create_task", "Create a task only for an explicit request. Never for a hypothetical or a someday idea. Omit horizon to put it on today.", {
+  fn("create_task", "Create one task. A list, or 'I have to' / 'I need to', is an order: call this once per item and do not ask permission. Never for a hypothetical or a someday idea. Omit horizon to put it on today.", {
     title: { type: "string" },
     horizon: { type: "string", enum: ["today", "tomorrow", "nextWeek", "later"] },
     bucketName: { type: "string" },

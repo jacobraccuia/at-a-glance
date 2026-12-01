@@ -11,6 +11,11 @@ export const POLICY_PREFIX = [
 ].join(" ");
 
 export type AssistantFocus = "task" | "both" | "chat";
+export type CallMode = "add" | "talk";
+
+export function callModeOf(value: string | null | undefined): CallMode {
+  return value === "add" ? "add" : "talk";
+}
 
 export function focusOf(value: string | null | undefined): AssistantFocus {
   return value === "chat" || value === "both" ? value : "task";
@@ -26,17 +31,38 @@ function focusLine(focus: AssistantFocus): string {
   return "Focus: tasks. Be brief and objective. A spoken list of tasks gets created. A question about the list gets the list. Do not chat, comfort, or explore feelings.";
 }
 
-export function liveInstructions(personality: Personality, focus: AssistantFocus = "task"): string {
+function modeLine(mode: CallMode): string {
+  if (mode === "add") {
+    return [
+      "Mode: Add. This mode wins over personality.",
+      "The person is dictating work. A list is an order.",
+      "Do not speak first. Delegate immediately and create each item.",
+      "After the tools succeed, say only: Those were added. Then one short offer: Want notes, or anything else?",
+      "Do not read the list back. Do not ask permission. Do not say that sounds great or that you hear what they want.",
+      "Do not talk over them. A pause in the middle of a list is not your turn. When they finish, act at once.",
+      "Speak briskly, in short sentences, with no preamble.",
+    ].join(" ");
+  }
+  return [
+    "Mode: Talk. Personality can color the chat. Task rules still win.",
+    "A clear request to add work, including 'I have to' and 'I need to', is an order.",
+    "Delegate and create those tasks before you speak. Then one short line that they were added.",
+    "Do not ask permission. Do not read every title back.",
+    "Ordinary chat, venting, and someday ideas are not tasks.",
+    "Do not talk over them. As soon as they finish, answer.",
+    "Speak briskly. Short sentences. No preamble.",
+  ].join(" ");
+}
+
+export function liveInstructions(personality: Personality, focus: AssistantFocus = "task", mode: CallMode = "talk"): string {
   return [
     POLICY_PREFIX,
     personality.instructions,
     focusLine(focus),
-    "This focus wins over personality.",
+    modeLine(mode),
+    "This focus and this mode win over personality.",
     `Verbosity: ${personality.verbosity}. Humor: ${personality.humor}. Warmth: ${personality.warmth}. Directness: ${personality.directness}. Follow-up questions: ${personality.followUp}.`,
     "Listen while you speak. Stop when the person starts talking.",
-    "Patience: the person keeps the floor while they talk. A short pause, an um, or an unfinished sentence is not your turn. Wait a beat after they stop, then answer.",
-    "Delegate to the backend when the person asks about tasks, wants a change, or you need facts from their list.",
-    "Do not delegate for ordinary conversation, venting, or thinking out loud.",
     "A hypothetical or a someday idea is not a task. Do not ask the backend to create one.",
   ].join("\n");
 }
@@ -48,18 +74,20 @@ export function backendInstructions(input: {
   bucketNames: string[];
   memoryPacket: string;
   focus?: AssistantFocus;
+  mode?: CallMode;
 }): string {
   const style = personalityById(input.personality.id);
+  const mode = input.mode ?? "talk";
   return [
     POLICY_PREFIX,
     focusLine(input.focus ?? "task"),
+    modeLine(mode),
     `Today is ${input.todayISO} in ${input.timezone}. Buckets: ${input.bucketNames.join(", ") || "Main"}.`,
     "Classify the latest request before any tool call:",
-    "- explicit instruction: call the tool.",
-    "- potential commitment (probably, I should): do not write. Ask once.",
-    "- hypothetical or someday: do not write.",
-    "- venting or general talk: do not write.",
-    "Ambiguous task names: search or list, then ask. Never guess.",
+    "- a list, 'I have to', 'I need to', or 'add': call create_task for every item. Do not ask.",
+    "- maybe, probably, or someday: do not write.",
+    "- venting with no request: do not write.",
+    "Ambiguous task names on an edit: search or list, then ask. Never guess which existing task.",
     "Removing a task requires drop_task. The first call returns confirmation_required. Call again with confirmationToken only after a clear yes.",
     "Undated new tasks go to Today. Do not invent a deadline. Later only when they say later or someday.",
     "A named clock time goes on create_task as timeMinutes (3pm = 900, noon = 720). Omit it when they name no clock.",

@@ -716,6 +716,39 @@ button:focus-visible {
   padding: 6px 0;
 }
 
+.voice-sheet-pill {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.voice-mode {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.voice-mode button {
+  min-height: 40px;
+  padding: 8px 14px;
+  background: transparent;
+  font-weight: 600;
+}
+
+.voice-mode button.on {
+  background: var(--accent);
+  color: white;
+}
+
+.voice-minibar-status {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
 .voice-sheet-thread {
   flex: 1;
   overflow-y: auto;
@@ -1455,6 +1488,29 @@ button.voice-orb.hero {
   box-shadow: var(--shadow-md);
 }
 
+.recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recent-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recent-list li span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .view-filters {
   display: flex;
   gap: 4px;
@@ -1818,6 +1874,11 @@ button.voice-orb.hero {
   background: #5c6170;
 }
 
+.swipe-action-delete.armed {
+  color: #fff;
+  background: #b8453c;
+}
+
 .swipe-action-snooze.armed.today {
   color: #fff;
   background: #1f8a6e;
@@ -1832,6 +1893,11 @@ button.voice-orb.hero {
 .swipe-action-snooze.armed.far {
   color: #fff;
   background: #8a4b12;
+}
+
+.swipe-action-snooze.armed.furthest {
+  color: #fff;
+  background: #3d3a36;
 }
 
 .swipe-content {

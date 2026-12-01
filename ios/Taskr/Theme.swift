@@ -27,6 +27,8 @@ struct Palette {
     var accentSoft: Color
     var border: Color
     var danger: Color
+    /// Check and sparkles when a task is finished. Stays green when a bucket tints the screen.
+    var success: Color
 
     static let clear = Palette(
         bgTop: Color(red: 0.835, green: 0.906, blue: 1),
@@ -37,7 +39,8 @@ struct Palette {
         accent: Color(red: 0.184, green: 0.357, blue: 0.827),
         accentSoft: Color(red: 0.906, green: 0.937, blue: 1),
         border: Color(red: 0.835, green: 0.871, blue: 0.918),
-        danger: Color(red: 0.753, green: 0.224, blue: 0.169)
+        danger: Color(red: 0.753, green: 0.224, blue: 0.169),
+        success: Color(red: 0.32, green: 0.68, blue: 0.48)
     )
     static let warm = Palette(
         bgTop: Color(red: 1, green: 0.843, blue: 0.682),
@@ -48,7 +51,8 @@ struct Palette {
         accent: Color(red: 0.055, green: 0.486, blue: 0.420),
         accentSoft: Color(red: 0.898, green: 0.961, blue: 0.945),
         border: Color(red: 0.918, green: 0.875, blue: 0.824),
-        danger: Color(red: 0.753, green: 0.224, blue: 0.169)
+        danger: Color(red: 0.753, green: 0.224, blue: 0.169),
+        success: Color(red: 0.32, green: 0.68, blue: 0.48)
     )
     static let dusk = Palette(
         bgTop: Color(red: 0.804, green: 0.792, blue: 0.961),
@@ -59,7 +63,8 @@ struct Palette {
         accent: Color(red: 0.353, green: 0.275, blue: 0.784),
         accentSoft: Color(red: 0.933, green: 0.914, blue: 1),
         border: Color(red: 0.878, green: 0.859, blue: 0.918),
-        danger: Color(red: 0.753, green: 0.224, blue: 0.169)
+        danger: Color(red: 0.753, green: 0.224, blue: 0.169),
+        success: Color(red: 0.32, green: 0.68, blue: 0.48)
     )
 
     static func id(for choice: PaletteChoice, now: Date = Date()) -> PaletteId {

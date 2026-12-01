@@ -309,7 +309,7 @@ final class SpeechListener: ObservableObject {
         guard let recognizer, recognizer.isAvailable, !paused else { return }
         stopEngineOnly()
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
+        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetooth])
         try? session.setActive(true, options: .notifyOthersOnDeactivation)
 
         let request = SFSpeechAudioBufferRecognitionRequest()

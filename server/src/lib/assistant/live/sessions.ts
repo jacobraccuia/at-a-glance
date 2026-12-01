@@ -1,7 +1,7 @@
 import { prisma } from "../../../db/client.js";
 import { personalityById } from "../../../config/personalities.js";
 import { getCurrentDateInTimeZone } from "../../timezone.js";
-import { backendInstructions, focusOf, liveInstructions } from "./prompts.js";
+import { backendInstructions, callModeOf, focusOf, liveInstructions, type CallMode } from "./prompts.js";
 import { memoryPacket, saveMemories, type MemoryDraft } from "./memory.js";
 import { LIVE_TOOLS, safetyId } from "./tools.js";
 import { createResponse, liveKey } from "./openaiHttp.js";
@@ -45,7 +45,7 @@ function historyItems(rows: { role: string; content: string }[]) {
   }));
 }
 
-export async function openLiveSession(userId: string, sdp: string, conversationId?: string) {
+export async function openLiveSession(userId: string, sdp: string, conversationId?: string, mode: CallMode = "talk") {
   const key = liveKey();
   if (!key) return { ok: false as const, status: 503, error: "live_unavailable" };
   const conversation = await conversationFor(userId, conversationId);
@@ -76,7 +76,7 @@ export async function openLiveSession(userId: string, sdp: string, conversationI
     body: JSON.stringify({
       session: {
         model: "gpt-live-1.1",
-        instructions: liveInstructions(personality, prefs.assistantFocus),
+        instructions: liveInstructions(personality, prefs.assistantFocus, mode),
         audio: { output: { voice: personality.voice } },
         wake_policy: { type: "speech" },
         idle_timeout_s: 20,
@@ -93,10 +93,11 @@ export async function openLiveSession(userId: string, sdp: string, conversationI
               bucketNames: buckets.map((bucket) => bucket.name),
               memoryPacket: packet,
               focus: prefs.assistantFocus,
+              mode,
             }),
             tools: LIVE_TOOLS,
             tool_choice: "auto",
-            parallel_tool_calls: false,
+            parallel_tool_calls: mode === "add",
           },
         },
       },
@@ -210,7 +211,7 @@ export async function summarizeConversation(conversationId: string, userId: stri
   if (Array.isArray(parsed.memories)) await saveMemories(userId, parsed.memories);
 }
 
-export async function textTurn(userId: string, text: string, conversationId?: string) {
+export async function textTurn(userId: string, text: string, conversationId?: string, mode: CallMode = "talk") {
   const conversation = await conversationFor(userId, conversationId);
   await prisma.assistantMessage.create({
     data: { conversationId: conversation.id, role: "user", content: text, channel: "text" },
@@ -249,16 +250,17 @@ export async function textTurn(userId: string, text: string, conversationId?: st
         bucketNames: buckets.map((bucket) => bucket.name),
         memoryPacket: packet,
         focus: prefs.assistantFocus,
+        mode,
       }),
       tools: LIVE_TOOLS,
       tool_choice: "auto",
-      parallel_tool_calls: false,
+      parallel_tool_calls: mode === "add",
       input: history.map((message) => ({
         role: message.role === "assistant" ? "assistant" : "user",
         content: message.content,
       })),
     });
-    for (let round = 0; round < 4 && result; round++) {
+    for (let round = 0; round < 8 && result; round++) {
       responseId = result.id;
       if (result.calls.length === 0) {
         spoken = result.outputText;

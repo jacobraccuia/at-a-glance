@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import SwiftUI
 import UIKit
+import UserNotifications
 import WebRTC
 
 private struct LiveReady: Decodable {
@@ -77,13 +78,18 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
     private var attempts = 0
     private var poll: Task<Void, Never>?
     private var seenChange = -1
-    @Published var micLevel = 0.0
     var accentHex = "#2f5bd3"
     var onTasksChanged: (() -> Void)?
     var onSilence: (() -> Void)?
+    var mode = "add"
+    /// Mic level lives here so a loud frame does not redraw the whole transcript.
+    let meter = TalkMeter()
     let mic: HeldMic
+    private var hearReset: Task<Void, Never>?
     private var speakReset: Task<Void, Never>?
     private var silence: Task<Void, Never>?
+    private var connectTask: Task<Void, Never>?
+    private var generation = 0
     private var stopped = false
     private var iceWait: CheckedContinuation<Void, Never>?
     private var audioWatch: [AnyCancellable] = []
@@ -93,20 +99,37 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
         self.conversationId = conversationId
         self.mic = mic
         super.init()
-        mic.onLevel = { [weak self] value in self?.micLevel = value }
+        mic.onLevel = { [weak self] value in
+            guard let self else { return }
+            self.meter.level = value
+            if value > 0.12 {
+                self.meter.hearing = true
+                self.hearReset?.cancel()
+                self.hearReset = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    guard let self, self.meter.level < 0.12 else { return }
+                    self.meter.hearing = false
+                }
+            }
+        }
     }
 
     func start() {
+        generation += 1
+        let gen = generation
         stopped = false
         attempts = 0
         watchAudio()
         mic.start()
         mic.hold()
-        Task { await connect(retry: false) }
+        connectTask?.cancel()
+        connectTask = Task { await connect(retry: false, generation: gen) }
     }
 
     func stop() {
+        generation += 1
         stopped = true
+        connectTask?.cancel()
         silence?.cancel()
         audioWatch.removeAll()
         poll?.cancel()
@@ -136,24 +159,54 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
     }
 
     func interrupt() {
-        let payload: [String: Any] = [
+        sendEvent([
             "type": "session.instructions.append",
             "event_id": "stop-\(Int(Date().timeIntervalSince1970))",
             "delegation_id": NSNull(),
             "content": "The user interrupted. Stop speaking now and listen.",
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
-        channel?.sendData(RTCDataBuffer(data: data, isBinary: false))
+        ])
         commitSpoken()
         phase = .listening
     }
 
-    private func connect(retry: Bool) async {
+    /// New session for a mode change. The mic stays up so the route does not tear down mid-tap.
+    func applyMode(_ next: String) {
+        guard mode != next else { return }
+        mode = next
+        guard phase == .listening || phase == .speaking || phase == .thinking else { return }
+        generation += 1
+        let gen = generation
+        connectTask?.cancel()
+        poll?.cancel()
+        silence?.cancel()
+        let id = sessionId
+        sessionId = nil
+        channel = nil
+        pc?.close()
+        pc = nil
+        phase = .connecting
+        mic.hold()
+        if let id {
+            Task { try? await api.delete("assistant/live/sessions/\(id)") }
+        }
+        connectTask = Task { await connect(retry: false, generation: gen) }
+    }
+
+    private func connect(retry: Bool, generation gen: Int) async {
+        guard gen == generation else { return }
         phase = retry ? .reconnecting : .connecting
         mic.hold()
         errorText = nil
+        let watchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard let self, gen == self.generation else { return }
+            guard self.phase == .connecting || self.phase == .reconnecting else { return }
+            self.phase = .failed
+            self.errorText = "Voice didn't connect. You can still type."
+        }
+        defer { watchdog.cancel() }
         let ready: LiveReady? = try? await api.get("assistant/live/ready")
-        if stopped { return }
+        if stopped || gen != generation { return }
         if ready?.ready != true {
             phase = .failed
             errorText = "Voice needs the server key. You can still type."
@@ -194,13 +247,18 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             pc.setLocalDescription(offer) { _ in continuation.resume() }
         }
         await waitForIce()
-        guard !stopped, let sdp = pc.localDescription?.sdp else { return }
+        guard !stopped, gen == generation else { return }
+        guard let sdp = pc.localDescription?.sdp else {
+            phase = .failed
+            errorText = "Could not start the call."
+            return
+        }
         do {
             let answer: LiveAnswer = try await api.post(
                 "assistant/live/sessions",
-                body: LiveOffer(sdp: sdp, conversationId: conversationId)
+                body: LiveOffer(sdp: sdp, conversationId: conversationId, mode: mode)
             )
-            if stopped {
+            if stopped || gen != generation {
                 try? await api.delete("assistant/live/sessions/\(answer.sessionId)")
                 return
             }
@@ -210,8 +268,10 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
                 pc.setRemoteDescription(remote) { _ in continuation.resume() }
             }
             await waitUntilSendable()
-            guard !stopped else { return }
+            guard !stopped, gen == generation else { return }
             mic.forward()
+            mic.setSpeaker(mic.speakerOn)
+            pushMode()
             phase = .listening
             attempts = 0
             startPoll()
@@ -286,18 +346,35 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             while let self, !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let id = self.sessionId else { return }
+                await self.reloadLines()
                 if let row: LivePoll = try? await self.api.get("assistant/live/sessions/\(id)") {
                     if self.seenChange >= 0, row.changeSeq != self.seenChange {
-                        self.seenChange = row.changeSeq
-                        await self.reloadLines()
                         self.onTasksChanged?()
                         await TodayGlance.refresh(api: self.api, accentHex: self.accentHex)
-                    } else {
-                        self.seenChange = row.changeSeq
+                        if self.mode == "add" { AddedNote.ping() }
                     }
+                    self.seenChange = row.changeSeq
                 }
             }
         }
+    }
+
+    /// The speaking model hears the mode even when the session was opened earlier.
+    private func pushMode() {
+        let content = mode == "add"
+            ? "Mode Add. A list is an order. Create every item before you speak. Then say only: Those were added. Do not ask permission. Do not read the list back. Speak briskly."
+            : "Mode Talk. Create a clear task request before you speak. Then one short line that it was added. Do not ask permission. Do not read every title back. Speak briskly."
+        sendEvent([
+            "type": "session.instructions.append",
+            "event_id": "mode-\(Int(Date().timeIntervalSince1970))",
+            "delegation_id": NSNull(),
+            "content": content,
+        ])
+    }
+
+    private func sendEvent(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        channel?.sendData(RTCDataBuffer(data: data, isBinary: false))
     }
 
     func reloadLines() async {
@@ -305,7 +382,8 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
            conversation.id == conversationId {
             lines = conversation.messages
             let spoken = liveText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let last = lines.last, last.role == liveRole, last.content == spoken {
+            if let last = lines.last, last.role == liveRole, !spoken.isEmpty,
+               last.content == spoken || last.content.hasPrefix(spoken) || spoken.hasPrefix(last.content) {
                 liveRole = nil
                 liveText = ""
                 caption = ""
@@ -331,11 +409,11 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
     }
 
     func sendText(_ text: String) async -> Bool {
-        struct Body: Encodable { let text: String; let conversationId: String }
+        struct Body: Encodable { let text: String; let conversationId: String; let mode: String }
         do {
             let result: LiveTextResult = try await api.post(
                 "assistant/live/text",
-                body: Body(text: text, conversationId: conversationId)
+                body: Body(text: text, conversationId: conversationId, mode: mode)
             )
             lines.append(result.message)
             return result.tasksChanged
@@ -354,11 +432,13 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             appendSpoken(role: "assistant", delta: delta)
             speakReset?.cancel()
             speakReset = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                if self?.phase == .speaking { self?.phase = .listening }
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                guard let self, self.phase == .speaking else { return }
+                self.commitSpoken()
+                self.phase = .listening
             }
         } else if type == "session.input_transcript.delta" {
-            phase = .listening
+            if phase != .speaking { phase = .listening }
             appendSpoken(role: "user", delta: event["delta"] as? String ?? "")
         } else if type == "session.delegation.created" {
             phase = .thinking
@@ -392,10 +472,11 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             }
             self.attempts += 1
             let id = self.sessionId
+            let gen = self.generation
             self.sessionId = nil
             self.pc?.close()
             if let id { try? await self.api.delete("assistant/live/sessions/\(id)") }
-            await self.connect(retry: true)
+            await self.connect(retry: true, generation: gen)
         }
     }
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {}
@@ -412,6 +493,18 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
 private struct LiveOffer: Encodable {
     let sdp: String
     let conversationId: String
+    let mode: String
+}
+
+private enum AddedNote {
+    static func ping() {
+        let content = UNMutableNotificationContent()
+        content.title = "Tasks added"
+        content.body = "They're on your list."
+        content.categoryIdentifier = "added"
+        let request = UNNotificationRequest(identifier: "taskr.added.\(UUID().uuidString)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
 }
 
 struct LiveTalkSheet: View {
@@ -421,62 +514,54 @@ struct LiveTalkSheet: View {
     @State private var draft = ""
     @State private var ready = false
     @State private var bootError: String?
-    @State private var minimized = false
+    @State private var speakerOn = false
+    @AppStorage("taskr.callMode") private var callMode = "add"
     @State private var earlyMic = HeldMic()
 
     var body: some View {
-        Group {
-            if minimized {
-                minimizedPill
-            } else {
-                conversation
-            }
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.38)
+                .ignoresSafeArea()
+            conversation
+                .padding(.top, 96)
         }
         .task { await boot() }
+        .onChange(of: callMode) { _, next in
+            callHolder.call?.applyMode(next)
+        }
         .onDisappear {
-            callHolder.call?.stop()
-            earlyMic.stop()
+            if callHolder.call != nil {
+                callHolder.call?.stop()
+            } else {
+                earlyMic.stop()
+            }
         }
     }
 
     private var conversation: some View {
         VStack(spacing: 0) {
-            Capsule().fill(palette.border).frame(width: 36, height: 4).padding(.top, 10)
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Image(systemName: PersonalityMark.symbol(for: callHolder.call?.personalityName ?? "Puck"))
-                            .foregroundStyle(palette.accent)
-                        Text(callHolder.call?.personalityName ?? "Puck").font(.headline)
-                    }
-                }
-                Spacer()
-                sheetIcon("chevron.down", "Minimize") { minimized = true }
-                sheetIcon("xmark", "Close") { model.talkOpen = false }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
+            CallPresence(
+                meter: callHolder.call?.meter ?? TalkMeter(),
+                phase: callHolder.call?.phase ?? .connecting,
+                name: callHolder.call?.personalityName ?? "Puck",
+                mode: callMode,
+                error: bootError ?? callHolder.call?.errorText,
+                onMode: { callMode = $0 },
+                onStop: { callHolder.call?.interrupt() }
+            )
 
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(callHolder.call?.lines ?? []) { line in
+                        ForEach(spokenLines) { line in
                             bubble(line.content, role: line.role).id(line.id)
                         }
-                        if let live = callHolder.call?.liveText, !live.isEmpty {
-                            bubble(live, role: callHolder.call?.liveRole ?? "assistant").id("live-tail")
-                        }
-                        if let error = bootError ?? callHolder.call?.errorText {
-                            Text(error).font(.footnote).foregroundStyle(palette.danger)
-                        }
                     }
-                    .padding(16)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
                 }
-                .onChange(of: callHolder.call?.lines.count ?? 0) { _, _ in scroll(proxy) }
-                .onChange(of: callHolder.call?.liveText ?? "") { _, _ in scroll(proxy) }
+                .onChange(of: spokenLines.count) { _, _ in scroll(proxy) }
             }
-
-            personaOrb
 
             HStack(spacing: 8) {
                 TextField("Or type", text: $draft)
@@ -498,89 +583,53 @@ struct LiveTalkSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border))
             .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+
+            HStack(spacing: 12) {
+                Button { toggleSpeaker() } label: {
+                    Image(systemName: speakerOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 56, height: 56)
+                        .background(palette.surface, in: Circle())
+                        .overlay(Circle().stroke(palette.border))
+                        .foregroundStyle(speakerOn ? palette.accent : palette.ink)
+                }
+                .accessibilityLabel(speakerOn ? "Speaker, the room can hear" : "Earpiece")
+                Button { model.talkOpen = false } label: {
+                    Text("Done")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(palette.accent, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.bg)
+        .clipShape(UnevenRoundedRectangle(cornerRadii: .init(topLeading: 28, bottomLeading: 0, bottomTrailing: 0, topTrailing: 28)))
     }
 
-    /// Small return handle. The call keeps running so the board stays usable.
-    private var minimizedPill: some View {
-        HStack(spacing: 10) {
-            PersonaOrb(
-                name: callHolder.call?.personalityName ?? "Puck",
-                level: callHolder.call?.micLevel ?? 0,
-                live: hearing,
-                speaking: callHolder.call?.phase == .speaking,
-                mini: true
-            )
-            Text(callHolder.call?.personalityName ?? "Puck")
-                .font(.subheadline.weight(.semibold))
-            Button { minimized = false } label: {
-                Image(systemName: "chevron.up")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 32, height: 32)
-            }
-            .accessibilityLabel("Show conversation")
-            Button { model.talkOpen = false } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 32, height: 32)
-            }
-            .accessibilityLabel("Close")
+    /// Saved lines plus the line still being spoken. Ids stay unique so the list cannot crash.
+    private var spokenLines: [LiveLine] {
+        var rows = callHolder.call?.lines ?? []
+        let tail = callHolder.call?.liveText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !tail.isEmpty {
+            rows.append(LiveLine(id: "live-tail", role: callHolder.call?.liveRole ?? "assistant", content: tail))
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(palette.border))
-        .padding(.horizontal, 16)
-        .offset(y: -168)
-    }
-
-    /// Accent only after the session is up and the mic is being sent.
-    private var hearing: Bool {
-        switch callHolder.call?.phase {
-        case .listening, .speaking, .thinking: return true
-        default: return false
+        var seen = Set<String>()
+        return rows.enumerated().map { index, line in
+            if seen.insert(line.id).inserted { return line }
+            return LiveLine(id: "\(line.id)#\(index)", role: line.role, content: line.content)
         }
     }
 
-    /// Floating persona. Brighter once captured speech is actually being sent.
-    private var personaOrb: some View {
-        VStack(spacing: 8) {
-            PersonaOrb(
-                name: callHolder.call?.personalityName ?? "Puck",
-                level: callHolder.call?.micLevel ?? 0,
-                live: hearing,
-                speaking: callHolder.call?.phase == .speaking
-            )
-            if callHolder.call?.phase == .speaking {
-                Button("Stop") { callHolder.call?.interrupt() }
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(palette.surface)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(palette.border))
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(hearing ? "Listening" : "Connecting")
-    }
-
-    private func sheetIcon(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .frame(width: 36, height: 36)
-                .background(palette.surface)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(palette.border))
-        }
-        .accessibilityLabel(label)
+    private func toggleSpeaker() {
+        speakerOn.toggle()
+        earlyMic.setSpeaker(speakerOn)
+        callHolder.call?.mic.setSpeaker(speakerOn)
     }
 
     private func bubble(_ text: String, role: String) -> some View {
@@ -600,8 +649,7 @@ struct LiveTalkSheet: View {
     }
 
     private func scroll(_ proxy: ScrollViewProxy) {
-        let target = (callHolder.call?.liveText.isEmpty == false) ? "live-tail" : callHolder.call?.lines.last?.id
-        guard let target else { return }
+        guard let target = spokenLines.last?.id else { return }
         withAnimation(.easeOut(duration: 0.2)) {
             proxy.scrollTo(target, anchor: .bottom)
         }
@@ -615,6 +663,7 @@ struct LiveTalkSheet: View {
             let conversation: LiveConversation = try await model.api.get("assistant/live/conversation")
             let people: [PersonalityOption] = (try? await model.api.get("assistant/personalities")) ?? []
             let call = LiveCall(api: model.api, conversationId: conversation.id, mic: earlyMic)
+            call.mode = callMode
             call.lines = conversation.messages
             call.accentHex = model.accentHex
             call.onTasksChanged = { model.boardRevision += 1 }
@@ -636,6 +685,90 @@ struct LiveTalkSheet: View {
             model.boardRevision += 1
             await TodayGlance.refresh(api: model.api, accentHex: model.accentHex)
         }
+    }
+}
+
+/// Mic energy for the orb. Kept off the call's main publisher.
+@MainActor
+final class TalkMeter: ObservableObject {
+    @Published var level = 0.0
+    @Published var hearing = false
+}
+
+/// Orb, status, and Add / Talk. Observes the meter on its own.
+private struct CallPresence: View {
+    @Environment(\.palette) private var palette
+    @ObservedObject var meter: TalkMeter
+    var phase: LivePhase
+    var name: String
+    var mode: String
+    var error: String?
+    var onMode: (String) -> Void
+    var onStop: () -> Void
+
+    private var canTalk: Bool { phase == .listening && !meter.hearing }
+
+    private var status: String {
+        switch phase {
+        case .connecting, .reconnecting: return "Connecting"
+        case .thinking: return mode == "add" ? "Adding them" : "One moment"
+        case .speaking: return "\(name) is talking"
+        case .listening: return meter.hearing ? "Hearing you" : "You can talk"
+        case .failed: return "Voice is down"
+        case .ended: return "Ended"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            PersonaOrb(
+                name: name,
+                level: meter.level,
+                live: phase == .listening || phase == .speaking || phase == .thinking,
+                speaking: phase == .speaking,
+                mini: true
+            )
+            .scaleEffect(2.4)
+            .frame(width: 88, height: 88)
+            Text(name).font(.headline)
+            Text(status)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(canTalk ? palette.accent : palette.muted)
+            if let error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(palette.danger)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            HStack(spacing: 10) {
+                modeButton("Add", value: "add")
+                modeButton("Talk", value: "talk")
+            }
+            if phase == .speaking {
+                Button("Stop", action: onStop)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.muted)
+            }
+        }
+        .padding(.top, 18)
+        .padding(.bottom, 8)
+    }
+
+    private func modeButton(_ title: String, value: String) -> some View {
+        let on = mode == value
+        return Button {
+            onMode(value)
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 72, minHeight: 40)
+                .padding(.horizontal, 8)
+                .foregroundStyle(on ? Color.white : palette.ink)
+                .background(on ? palette.accent : palette.surface, in: Capsule())
+                .overlay(Capsule().stroke(on ? palette.accent : palette.border))
+        }
+        .buttonStyle(.plain)
     }
 }
 

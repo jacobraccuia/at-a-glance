@@ -89,6 +89,7 @@ final class AppModel: ObservableObject {
         try? await api.discard("auth/logout")
         HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
         SessionShare.clear()
+        await DueAlerts.clear()
         user = nil
         talkOpen = false
     }

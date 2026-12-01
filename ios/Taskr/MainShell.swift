@@ -69,7 +69,7 @@ struct MainShell: View {
 
     /// Add field sits on the circles. While typing, the circles drop away and the field rides the keyboard.
     private var bottomChrome: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             if model.bucketSpot != "__archive" {
                 CaptureBar()
                     .padding(.horizontal, 16)
@@ -77,6 +77,13 @@ struct MainShell: View {
             if keyboardOverlap == 0 {
                 bottomBar
             }
+        }
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity)
+        .background {
+            palette.bg
+                .ignoresSafeArea(edges: .bottom)
+                .shadow(color: .black.opacity(0.08), radius: 10, y: -3)
         }
     }
 
@@ -111,13 +118,16 @@ struct MainShell: View {
     private func statusIcon(_ option: BoardView, _ symbol: String) -> some View {
         let on = boardView == option
         return Button {
-            boardView = option
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { boardView = option }
         } label: {
             Image(systemName: symbol)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(on ? palette.accent : palette.ink)
                 .frame(width: 56, height: 56)
-                .modifier(GlassChip())
+                .background(palette.surface, in: Circle())
+                .overlay(Circle().stroke(on ? palette.accent : palette.border, lineWidth: on ? 2 : 1))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -194,13 +204,3 @@ private struct CaptureBar: View {
     }
 }
 
-private struct GlassChip: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule())
-        } else {
-            content.background(.ultraThinMaterial, in: Capsule())
-        }
-    }
-}

@@ -5,6 +5,13 @@ import WebRTC
 /// until `forward()` so speech during connect is sent once the line is up.
 final class HeldMic: NSObject, RTCAudioDevice {
     var onLevel: ((Double) -> Void)?
+    /// Off keeps Puck in the earpiece. On plays into the room.
+    var speakerOn = false
+
+    func setSpeaker(_ on: Bool) {
+        speakerOn = on
+        try? AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+    }
 
     private let engine = AVAudioEngine()
     private let lock = NSLock()
@@ -54,6 +61,7 @@ final class HeldMic: NSObject, RTCAudioDevice {
             try engine.start()
             started = true
         } catch {
+            engine.stop()
             input.removeTap(onBus: 0)
         }
     }
@@ -64,8 +72,8 @@ final class HeldMic: NSObject, RTCAudioDevice {
         pulling = false
         playing = false
         forwarding = false
-        engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
         lock.lock()
         stored = 0
         readIndex = 0
@@ -96,7 +104,7 @@ final class HeldMic: NSObject, RTCAudioDevice {
 
     private func configureSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
         try? session.setPreferredSampleRate(48000)
         try? session.setPreferredIOBufferDuration(0.02)
         try? session.setActive(true)

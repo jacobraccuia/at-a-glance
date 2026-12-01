@@ -40,15 +40,18 @@ enum MorningNudge {
         UserDefaults.standard.set(TodayGlance.dayString(), forKey: openedDayKey)
     }
 
-    static func install(onAction: @escaping (String, String?) -> Void) {
+    static func register() {
         let center = UNUserNotificationCenter.current()
-        let delegate = NudgeDelegate.shared
-        delegate.onAction = onAction
-        center.delegate = delegate
+        center.delegate = NudgeDelegate.shared
         let start = UNNotificationAction(identifier: "start", title: "Start that one", options: [.foreground])
         let talk = UNNotificationAction(identifier: "talk", title: "Talk", options: [.foreground])
-        let category = UNNotificationCategory(identifier: "morning", actions: [start, talk], intentIdentifiers: [])
-        center.setNotificationCategories([category])
+        let morning = UNNotificationCategory(identifier: "morning", actions: [start, talk], intentIdentifiers: [])
+        center.setNotificationCategories([morning, DueAlerts.category])
+    }
+
+    static func install(onAction: @escaping (String, String?) -> Void) {
+        register()
+        NudgeDelegate.shared.setHandler(onAction)
     }
 
     static func requestPermission() async -> Bool {
@@ -115,22 +118,40 @@ enum MorningNudge {
 final class NudgeDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NudgeDelegate()
     var onAction: ((String, String?) -> Void)?
+    private var pending: (String, String?)?
+
+    func setHandler(_ handler: @escaping (String, String?) -> Void) {
+        onAction = handler
+        if let pending {
+            self.pending = nil
+            handler(pending.0, pending.1)
+        }
+    }
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        []
+        switch notification.request.content.categoryIdentifier {
+        case DueAlerts.categoryId: return [.banner, .list, .sound]
+        case "added": return [.banner, .list]
+        default: return []
+        }
     }
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let easy = response.notification.request.content.userInfo["easyId"] as? String
+        let info = response.notification.request.content.userInfo
+        let id = (info["taskId"] as? String) ?? (info["easyId"] as? String)
         let action = response.actionIdentifier
         await MainActor.run {
-            onAction?(action, easy)
+            if let onAction {
+                onAction(action, id)
+            } else {
+                pending = (action, id)
+            }
         }
     }
 }

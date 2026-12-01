@@ -5,6 +5,7 @@ import { PERSONALITIES, personalityById } from "../config/personalities.js";
 import { MONTHLY_BUDGET_USD } from "../lib/assistant/live/pricing.js";
 import { acceptMemory } from "../lib/assistant/live/memory.js";
 import { liveKey } from "../lib/assistant/live/openaiHttp.js";
+import { callModeOf } from "../lib/assistant/live/prompts.js";
 import { closeLiveSession, conversationFor, openLiveSession, textTurn } from "../lib/assistant/live/sessions.js";
 
 export const liveRouter = Router();
@@ -12,6 +13,7 @@ export const liveRouter = Router();
 const sessionSchema = z.object({
   sdp: z.string().min(1),
   conversationId: z.string().uuid().optional(),
+  mode: z.enum(["add", "talk"]).optional(),
 });
 
 liveRouter.get("/live/ready", (_req, res) => {
@@ -22,7 +24,12 @@ liveRouter.post("/live/sessions", async (req, res) => {
   const parsed = sessionSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   try {
-    const result = await openLiveSession(req.session.userId!, parsed.data.sdp, parsed.data.conversationId);
+    const result = await openLiveSession(
+      req.session.userId!,
+      parsed.data.sdp,
+      parsed.data.conversationId,
+      callModeOf(parsed.data.mode)
+    );
     if (!result.ok) return res.status(result.status).json({ error: result.error });
     res.status(201).json({
       sdp: result.sdp,
@@ -92,12 +99,18 @@ liveRouter.post("/live/conversation", async (req, res) => {
 const textSchema = z.object({
   text: z.string().min(1).max(4000),
   conversationId: z.string().uuid().optional(),
+  mode: z.enum(["add", "talk"]).optional(),
 });
 
 liveRouter.post("/live/text", async (req, res) => {
   const parsed = textSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const result = await textTurn(req.session.userId!, parsed.data.text.trim(), parsed.data.conversationId);
+  const result = await textTurn(
+    req.session.userId!,
+    parsed.data.text.trim(),
+    parsed.data.conversationId,
+    callModeOf(parsed.data.mode)
+  );
   res.status(201).json(result);
 });
 

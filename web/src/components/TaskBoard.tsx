@@ -13,7 +13,8 @@ import {
   saveHideFinished,
 } from "../theme/bucketTheme";
 import { branding } from "../config/branding";
-import { FilterIcon, ProfileIcon, SearchIcon } from "./icons";
+import { FilterIcon, ProfileIcon, RecentIcon, SearchIcon } from "./icons";
+import { dropRecent, readRecent, type RecentRow } from "../recent";
 import { TaskRow } from "./TaskRow";
 import { OccurrenceRow } from "./OccurrenceRow";
 import { QuickCapture } from "./QuickCapture";
@@ -48,15 +49,84 @@ const HORIZON_STACKS: { id: MoveHorizon; label: string }[] = [
   { id: "later", label: "Later" },
 ];
 
+type BoardSnap = {
+  tasks: Task[];
+  occurrences: TaskOccurrence[];
+  tomorrowTasks: Task[];
+  tomorrowOccurrences: TaskOccurrence[];
+};
+
+const boardSnaps = new Map<string, BoardSnap>();
+const snapGen = new Map<string, number>();
+
+function snapKey(view: BoardView, search: string, status: string) {
+  return `${view}|${search}|${status}`;
+}
+
+/** Other tab's rows, so the first switch is not a blank loading line. */
+function seedSnap(view: BoardView, search: string, status: string): BoardSnap | undefined {
+  if (search || status) return undefined;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (view === "today") {
+    const all = boardSnaps.get(snapKey("all", "", ""));
+    if (!all) return undefined;
+    return {
+      tasks: all.tasks.filter((task) => taskPlace(task, zone) === "today"),
+      occurrences: [],
+      tomorrowTasks: all.tasks.filter((task) => taskPlace(task, zone) === "tomorrow" && task.status === "active"),
+      tomorrowOccurrences: [],
+    };
+  }
+  if (view === "all") {
+    const rows: Task[] = [];
+    for (const name of ["today", "tomorrow", "nextWeek", "later"] as const) {
+      const snap = boardSnaps.get(snapKey(name, "", ""));
+      if (!snap) continue;
+      rows.push(...snap.tasks, ...snap.tomorrowTasks);
+    }
+    const seen = new Set<string>();
+    const tasks = rows.filter((task) => (seen.has(task.id) ? false : (seen.add(task.id), true)));
+    if (tasks.length === 0) return undefined;
+    return { tasks, occurrences: [], tomorrowTasks: [], tomorrowOccurrences: [] };
+  }
+  return undefined;
+}
+
+function warmSnap(view: BoardView) {
+  const key = snapKey(view, "", "");
+  if (boardSnaps.has(key)) return;
+  const gen = (snapGen.get(key) ?? 0) + 1;
+  snapGen.set(key, gen);
+  const tasksReq = DATED_VIEWS.has(view)
+    ? api.get<TodayViewResponse>(`/tasks?view=${view}`)
+    : api.get<Task[]>(`/tasks?view=${view}`);
+  const tomorrowReq = view === "today" ? api.get<TodayViewResponse>("/tasks?view=tomorrow") : Promise.resolve(null);
+  Promise.all([tasksReq, tomorrowReq])
+    .then(([body, soon]) => {
+      if (snapGen.get(key) !== gen) return;
+      const snap: BoardSnap = DATED_VIEWS.has(view)
+        ? {
+            tasks: (body as TodayViewResponse).tasks,
+            occurrences: (body as TodayViewResponse).occurrences,
+            tomorrowTasks: soon?.tasks ?? [],
+            tomorrowOccurrences: soon?.occurrences ?? [],
+          }
+        : { tasks: body as Task[], occurrences: [], tomorrowTasks: [], tomorrowOccurrences: [] };
+      boardSnaps.set(key, snap);
+    })
+    .catch(() => undefined);
+}
+
 export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [view, setView] = useState<BoardView>(initialView);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [occurrences, setOccurrences] = useState<TaskOccurrence[]>([]);
-  const [tomorrowTasks, setTomorrowTasks] = useState<Task[]>([]);
-  const [tomorrowOccurrences, setTomorrowOccurrences] = useState<TaskOccurrence[]>([]);
+  const opening = boardSnaps.get(snapKey(initialView, "", "")) ?? seedSnap(initialView, "", "");
+  const [tasks, setTasks] = useState<Task[]>(opening?.tasks ?? []);
+  const [occurrences, setOccurrences] = useState<TaskOccurrence[]>(opening?.occurrences ?? []);
+  const [tomorrowTasks, setTomorrowTasks] = useState<Task[]>(opening?.tomorrowTasks ?? []);
+  const [tomorrowOccurrences, setTomorrowOccurrences] = useState<TaskOccurrence[]>(opening?.tomorrowOccurrences ?? []);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<TaskStatus | "">("");
@@ -64,9 +134,11 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
   const [hideWork, setHideWork] = useState(readHideWork);
   const [hideFinished, setHideFinished] = useState(readHideFinished);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const [recent, setRecent] = useState<RecentRow[]>(readRecent);
   const [searchOpen, setSearchOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!opening);
   const [archived, setArchived] = useState<Task[]>([]);
 
   useEffect(() => {
@@ -87,10 +159,22 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
     navigate({ pathname: "/", search: search ? `?${search}` : "" });
   }
 
-  const loadTicket = useRef(0);
+  const visibleKey = useRef(snapKey(initialView, "", ""));
+  visibleKey.current = snapKey(view, search, statusFilter);
   const load = useCallback((_refresh?: boolean) => {
-    const mine = ++loadTicket.current;
-    setLoading(true);
+    const key = snapKey(view, search, statusFilter);
+    const gen = (snapGen.get(key) ?? 0) + 1;
+    snapGen.set(key, gen);
+    const cached = boardSnaps.get(key) ?? (search || statusFilter ? undefined : seedSnap(view, search, statusFilter));
+    if (cached) {
+      setTasks(cached.tasks);
+      setOccurrences(cached.occurrences);
+      setTomorrowTasks(cached.tomorrowTasks);
+      setTomorrowOccurrences(cached.tomorrowOccurrences);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     const params = new URLSearchParams({ view });
     if (search) params.set("search", search);
     if (view === "all" && statusFilter) params.set("status", statusFilter);
@@ -103,24 +187,37 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
 
     Promise.all([tasksReq, tomorrowReq])
       .then(([body, soon]) => {
-        if (mine !== loadTicket.current) return;
-        if (DATED_VIEWS.has(view)) {
-          const tv = body as TodayViewResponse;
-          setTasks(tv.tasks);
-          setOccurrences(tv.occurrences);
-        } else {
-          setTasks(body as Task[]);
-          setOccurrences([]);
-        }
-        setTomorrowTasks(soon?.tasks ?? []);
-        setTomorrowOccurrences(soon?.occurrences ?? []);
+        if (snapGen.get(key) !== gen) return;
+        const snap: BoardSnap = DATED_VIEWS.has(view)
+          ? {
+              tasks: (body as TodayViewResponse).tasks,
+              occurrences: (body as TodayViewResponse).occurrences,
+              tomorrowTasks: soon?.tasks ?? [],
+              tomorrowOccurrences: soon?.occurrences ?? [],
+            }
+          : {
+              tasks: body as Task[],
+              occurrences: [],
+              tomorrowTasks: [],
+              tomorrowOccurrences: [],
+            };
+        boardSnaps.set(key, snap);
+        if (visibleKey.current !== key) return;
+        setTasks(snap.tasks);
+        setOccurrences(snap.occurrences);
+        setTomorrowTasks(snap.tomorrowTasks);
+        setTomorrowOccurrences(snap.tomorrowOccurrences);
         setError(null);
+        setLoading(false);
+        if (!search && !statusFilter && (view === "today" || view === "all")) {
+          warmSnap(view === "today" ? "all" : "today");
+        }
       })
       .catch((e) => {
-        if (mine === loadTicket.current) setError(e.message);
-      })
-      .finally(() => {
-        if (mine === loadTicket.current) setLoading(false);
+        if (snapGen.get(key) === gen && visibleKey.current === key) {
+          setError(e.message);
+          setLoading(false);
+        }
       });
   }, [view, search, statusFilter]);
 
@@ -198,6 +295,13 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
     setArchived((rows) => rows.filter((row) => row.id !== id));
     load(true);
   }
+  async function putBack(row: RecentRow) {
+    if (row.undo.kind === "reopen") await api.post(`/tasks/${row.taskId}/reopen`);
+    else await api.post(`/tasks/${row.taskId}/horizon`, { horizon: row.undo.horizon });
+    dropRecent(row.id);
+    setRecent(readRecent());
+    load(true);
+  }
   useEffect(() => {
     if (spot !== ARCHIVE_SPOT) return;
     api.get<Task[]>("/tasks?view=archived").then(setArchived).catch(() => setArchived([]));
@@ -243,6 +347,19 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
           <div className="board-title-actions">
           <button
             type="button"
+            className={`header-profile${recentOpen ? " active" : ""}`}
+            onClick={() => {
+              setRecent(readRecent());
+              setRecentOpen((open) => !open);
+            }}
+            aria-expanded={recentOpen}
+            aria-label="Recent"
+            title="Recent"
+          >
+            <RecentIcon />
+          </button>
+          <button
+            type="button"
             className={`header-profile${searchOpen || search ? " active" : ""}`}
             onClick={() => setSearchOpen((o) => !o)}
             aria-expanded={searchOpen}
@@ -264,6 +381,30 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
           <NavLink to="/account" className="header-profile" aria-label="Account" title="Account">
             <ProfileIcon />
           </NavLink>
+          {recentOpen && (
+            <>
+              <button type="button" className="filters-backdrop" aria-label="Close recent" onClick={() => setRecentOpen(false)} />
+              <div className="filters-popover recent-popover">
+                {recent.length === 0 ? (
+                  <p className="muted">Nothing yet. A swipe that moves, archives, or deletes a task shows up here.</p>
+                ) : (
+                  <ul className="recent-list">
+                    {recent.map((row) => (
+                      <li key={row.id}>
+                        <span>
+                          <strong>{row.title}</strong>
+                          <span className="muted">{row.action}</span>
+                        </span>
+                        <button type="button" className="view-chip" onClick={() => putBack(row)}>
+                          Put back
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
+          )}
           {filtersOpen && (
             <>
               <button type="button" className="filters-backdrop" aria-label="Close filters" onClick={() => setFiltersOpen(false)} />
@@ -383,6 +524,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
                   showBucket={spot !== ""}
                   onDetailsSaved={() => load(true)}
                   startDetailsOpen={focusTaskId === t.id}
+                  place={group.id}
                 />
               ))}
             </ul>
@@ -404,6 +546,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
             showBucket={spot !== ""}
             onDetailsSaved={() => load(true)}
             startDetailsOpen={focusTaskId === t.id}
+            place={view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later" ? view : "today"}
           />
         ))}
         {(view === "today" ? pendingOccurrences.filter((o) => o.status === "pending") : pendingOccurrences).map((o) => (
@@ -482,6 +625,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
                 buckets={buckets}
                 showBucket={spot !== ""}
                 onDetailsSaved={() => load(true)}
+                place="tomorrow"
               />
             ))}
             {tomorrowPendingOccurrences.map((o) => (
