@@ -1,8 +1,23 @@
 # Integrations
 
-No external integrations are implemented in Phase 1. This document records
-what's planned and the hard platform constraints that shape later phases, so
-nothing gets promised that can't be delivered.
+Meeting follow-through can push new tasks into Taskr. The other sections
+below are still planned, with the platform constraints that later phases
+have to respect.
+
+## Meeting ingest
+
+Codex heartbeat `meeting-task-sweep` writes
+`outputs/meeting-follow-through/task-ledger.json`. After validation it runs
+`~/.codex/skills/meeting-task-sweep/scripts/push_new_tasks.py` on that file.
+
+- Method and path: `POST /api/ingest/meetings`
+- Live host, once this server build is deployed: `https://server-production-1374.up.railway.app/api/ingest/meetings`
+- Auth: `Authorization: Bearer <token>`. The server stores only a SHA-256 hash in `IngestToken`. Issue one against the database the phone uses: `npm run ingest-token -- <account-email>` in `server/`. Put the printed value in the macOS keychain as service `app.taskr.ingest`, account `default`. Do not commit it.
+- Body: `{ "tasks": [{ "externalId": "MT-001", "title": "...", "notes": "..." }] }`. At most 100. `externalId` must match `MT-` plus digits.
+- Effect: each new id becomes an active task in the Work bucket with no attention date and no deadline, so it sits in Later. The bucket is created if missing. Notes are stored. Title, status, and dates on an existing id are left alone, including a task already completed on the phone.
+- Response 200: `{ "results": [{ "externalId": "MT-001", "taskId": "...", "result": "created" | "exists" }] }`. 401 means the token is missing, unknown, or revoked. 400 means the body is invalid. Those are not retried as successes.
+- Trigger: the script sends only open `my_actions` ids absent from `taskr-ingest-state.json` next to the ledger. An empty set makes no request. An id is acked only after `created` or `exists`. A timeout, 5xx, or lost body leaves the id unacked. The script retries a 5xx once. A second send of the same id returns `exists`.
+- Not sent: `waiting`, `needs_review`, `completed`, dismissed, and anything that is not an open `my_actions` item. Ledger status changes do not update the phone.
 
 ## LLM / Assistant (Phase 2+)
 - The app must be fully useful with zero AI configured: deterministic

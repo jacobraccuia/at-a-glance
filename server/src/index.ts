@@ -13,6 +13,7 @@ import { tasksRouter } from "./routes/tasks.js";
 import { goalsRouter } from "./routes/goals.js";
 import { statsRouter } from "./routes/stats.js";
 import { assistantRouter } from "./routes/assistant.js";
+import { ingestRouter } from "./routes/ingest.js";
 import { branding } from "./config/branding.js";
 
 const PgSessionStore = pgSession(session);
@@ -63,6 +64,7 @@ export function createApp() {
   app.use("/api/goals", goalsRouter);
   app.use("/api/stats", statsRouter);
   app.use("/api/assistant", assistantRouter);
+  app.use("/api/ingest", ingestRouter);
 
   // Serve the built web app (React/Vite) from the same origin as the API.
   // This is what makes session cookies work reliably everywhere, including

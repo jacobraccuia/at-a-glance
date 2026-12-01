@@ -25,6 +25,10 @@ See `docs/implementation-plan.md`.
 
 **Live:** https://server-production-1374.up.railway.app
 
+Meeting follow-through can add tasks with `POST /api/ingest/meetings`.
+New items go to **Work** and **Later**. The same `MT-` id does not create a
+second task. See `docs/integrations.md`.
+
 ## Prerequisites
 
 - Node.js 20+

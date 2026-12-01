@@ -25,6 +25,7 @@ model User {
   memories      PersonalMemory[]
   liveSessions  LiveSession[]
   liveUsages    LiveUsage[]
+  ingestTokens  IngestToken[]
 }
 
 model AssistantConversation {
@@ -210,15 +211,32 @@ model Task {
   completedAt        DateTime?
   droppedAt          DateTime?
   archivedAt         DateTime?
+  /// Stable id from an external list, such as MT-001. Null for tasks created in Taskr.
+  externalKey        String?
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
 
   occurrences TaskOccurrence[]
   events      TaskEvent[]
 
+  @@unique([userId, externalKey])
   @@index([userId, status])
   @@index([userId, bucketId])
   @@index([userId, attentionDate])
+}
+
+/// Bearer credential for the meeting ingest. Only the hash is stored.
+model IngestToken {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  label      String    @default("meeting-follow-through")
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([userId])
 }
 
 enum OccurrenceStatus {

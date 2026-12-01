@@ -12,6 +12,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "seed": "tsx prisma/seed.ts",
+    "ingest-token": "tsx src/scripts/issueIngestToken.ts",
     "test": "NODE_ENV=test vitest run"
   },
   "dependencies": {
