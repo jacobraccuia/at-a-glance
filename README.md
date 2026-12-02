@@ -108,6 +108,27 @@ xcodebuild -project ios/Taskr.xcodeproj -scheme Taskr \
   -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
 ```
 
+## Mac app
+
+Menu-bar Taskr (`macos/`). Default: menu bar only. **Settings → Show in Dock** (or right-click the menu bar icon) puts the icon in the Dock.
+
+Install the latest local Release build into `/Applications` (this is the path to use day to day):
+
+```bash
+./scripts/install-mac.sh
+```
+
+Sparkle “Check for Updates” reads `server/desktop/appcast.xml` from the Railway API. Ship a signed zip with:
+
+```bash
+# Private key must match SUPublicEDKey in macos/Config/TaskrMac-Info.plist
+export SPARKLE_PRIVATE_KEY_FILE=/path/to/ed25519-private-key
+./scripts/release-mac.sh
+# then commit server/desktop/, push, deploy Railway
+```
+
+Without `SPARKLE_PRIVATE_KEY_FILE`, the script still builds the zip and appcast, but Sparkle will reject the update until it is signed.
+
 ## Project layout
 
 ```
@@ -116,6 +137,8 @@ docs/                      Architecture, data model, plan, integrations, privacy
 server/                    Node + TypeScript + Express + Prisma + Postgres API
 web/                       React + Vite client (Safari draft; still the easy desktop path)
 ios/                       Native SwiftUI iPhone app, same API
+macos/                     Native SwiftUI Mac menu-bar app
+scripts/                   install-mac.sh, release-mac.sh, …
 docker-compose.yml         Local Postgres for development
 ```
 

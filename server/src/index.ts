@@ -75,11 +75,9 @@ export function createApp() {
   app.use("/api/integrations", connectionsRouter);
 
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const appcastPath = path.join(__dirname, "../desktop/appcast.xml");
-  app.get("/desktop/appcast.xml", (_req, res) => {
-    res.type("application/xml");
-    res.sendFile(appcastPath);
-  });
+  // Sparkle feed and signed Mac zips live here.
+  const desktopPath = path.join(__dirname, "../desktop");
+  app.use("/desktop", express.static(desktopPath, { fallthrough: false }));
 
   // Serve the built web app (React/Vite) from the same origin as the API.
   // This is what makes session cookies work reliably everywhere, including

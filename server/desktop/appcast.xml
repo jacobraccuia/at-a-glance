@@ -5,10 +5,11 @@
     <link>https://server-production-1374.up.railway.app/desktop/appcast.xml</link>
     <description>Taskr for Mac</description>
     <item>
-      <title>Version 0.2</title>
-      <sparkle:version>2</sparkle:version>
-      <sparkle:shortVersionString>0.2</sparkle:shortVersionString>
-      <pubDate>Mon, 01 Dec 2026 06:15:00 +0000</pubDate>
+      <title>Version 0.4</title>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>0.4</sparkle:shortVersionString>
+      <pubDate>Wed, 02 Dec 2026 02:47:15 +0000</pubDate>
+      <enclosure url="https://server-production-1374.up.railway.app/desktop/releases/Taskr-0.4.zip" type="application/octet-stream" sparkle:edSignature="4dhLj79PxUwrykVcb/b+UwLF5TigKdzK9sDthKr0VA5tV4Xdyo97TsTPDPSqjC60syTSnIHk+uiXMQSgOAUbCg==" length="4599937" />
     </item>
   </channel>
 </rss>

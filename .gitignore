@@ -10,3 +10,6 @@ coverage/
 *.tsbuildinfo
 xcuserdata/
 ios/Vendor/WebRTC/WebRTC.xcframework/
+
+# Sparkle private key (never commit; lives in ~/Documents/)
+*sparkle*ed25519*

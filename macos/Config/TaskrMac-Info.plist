@@ -9,7 +9,7 @@
 	<key>SUFeedURL</key>
 	<string>https://server-production-1374.up.railway.app/desktop/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>5kJRlsgHDCoaboCDPFobkjMCmof+LPIs1wsDCXRbxNs=</string>
+	<string>tAwe3ZqZTvd2sFRTGg6Eyx8R76LFtECr20utn/DQdj0=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUAllowsAutomaticUpdates</key>

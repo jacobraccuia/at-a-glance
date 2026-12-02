@@ -11,6 +11,29 @@ enum Dockless {
     static var reallyQuit = false
 }
 
+/// Dock icon is off by default (menu bar only). Turn it on in Settings when you want the Dock.
+enum DockIcon {
+    static let key = "taskr.mac.dockIcon"
+
+    static var on: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: key) == nil { return false }
+            return UserDefaults.standard.bool(forKey: key)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: key)
+            apply()
+        }
+    }
+
+    static func apply() {
+        NSApp.setActivationPolicy(on ? .regular : .accessory)
+        if on {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+}
+
 enum FloatWindow {
     static let key = "taskr.mac.float"
     static let frameKey = "taskr.mac.window"
@@ -127,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        DockIcon.apply()
         MenuBarIcon.shared.install()
     }
 
@@ -197,6 +220,8 @@ final class MenuBarIcon: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         let float = add(menu, "Keep above other windows", #selector(toggleFloat), "")
         float.state = FloatWindow.on ? .on : .off
+        let dock = add(menu, "Show in Dock", #selector(toggleDock), "")
+        dock.state = DockIcon.on ? .on : .off
         if loggedIn {
             menu.addItem(.separator())
             add(menu, "Log out", #selector(logOut), "")
@@ -222,6 +247,10 @@ final class MenuBarIcon: NSObject, NSMenuDelegate {
     @objc private func toggleFloat() {
         FloatWindow.on.toggle()
         FloatWindow.apply()
+    }
+    @objc private func toggleDock() {
+        DockIcon.on.toggle()
+        if DockIcon.on { Dockless.show() }
     }
     @objc private func logOut() { Dockless.logout() }
     @objc private func quit() {
@@ -298,7 +327,7 @@ struct TaskrMacApp: App {
             MacSettingsView()
         }
         .windowResizability(.contentSize)
-        .defaultSize(width: 420, height: 180)
+        .defaultSize(width: 420, height: 260)
         .defaultPosition(.center)
     }
 
@@ -319,6 +348,7 @@ struct TaskrMacApp: App {
 
 private struct MacSettingsView: View {
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval
+    @State private var showInDock = DockIcon.on
     @State private var note: String?
 
     var body: some View {
@@ -332,6 +362,14 @@ private struct MacSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Toggle("Show in Dock", isOn: $showInDock)
+                .onChange(of: showInDock) { _, on in
+                    DockIcon.on = on
+                    if on { Dockless.show() }
+                }
+            Text("Off keeps Taskr in the menu bar only. On puts the icon in the Dock.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             if let note {
                 Text(note)
                     .font(.caption)
@@ -347,6 +385,7 @@ private struct MacSettingsView: View {
         }
         .padding(24)
         .frame(width: 380)
+        .onAppear { showInDock = DockIcon.on }
     }
 
     private var versionLine: String {
