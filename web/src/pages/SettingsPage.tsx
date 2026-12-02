@@ -33,7 +33,7 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const [personalities, setPersonalities] = useState<Personality[]>([]);
   const [personalityId, setPersonalityId] = useState("puck");
-  const [focus, setFocus] = useState("task");
+  const [focus, setFocus] = useState("both");
   const [personalityError, setPersonalityError] = useState<string | null>(null);
   const [memories, setMemories] = useState<MemoryRow[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
@@ -153,7 +153,7 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
-        <p className="muted small">Tasks keeps her on the list. Chat lets her talk more. She stays an assistant, not a therapist.</p>
+        <p className="muted small">Both is the default: capture tasks and answer questions. Tasks stays list-only. Chat leans conversational. She stays an assistant, not a therapist.</p>
         {personalityError && <p className="muted small">{personalityError}</p>}
         {usage && (
           <p className="muted small">

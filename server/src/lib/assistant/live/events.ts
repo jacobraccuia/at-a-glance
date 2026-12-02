@@ -66,6 +66,25 @@ function tokenPair(value: unknown): { input: number; output: number } | null {
   return { input, output };
 }
 
+/** Skip pure noise / empty VAD blips. Keep real short turns like "OK" or "Buy milk". */
+function isUtterance(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 1) return false;
+  return /[\p{L}\p{N}]/u.test(trimmed);
+}
+
+function flushAssistant(state: LiveReduceState, effects: LiveEffect[]) {
+  const text = state.assistant.trim();
+  if (isUtterance(text)) effects.push({ type: "flush", role: "assistant", text });
+  state.assistant = "";
+}
+
+function flushUser(state: LiveReduceState, effects: LiveEffect[]) {
+  const text = state.user.trim();
+  if (isUtterance(text)) effects.push({ type: "flush", role: "user", text });
+  state.user = "";
+}
+
 export function reduceLiveEvent(state: LiveReduceState, event: unknown): LiveEffect[] {
   const row = asRecord(event);
   if (!row || typeof row.type !== "string") return [];
@@ -82,10 +101,9 @@ export function reduceLiveEvent(state: LiveReduceState, event: unknown): LiveEff
     const delta = typeof row.delta === "string" ? row.delta : "";
     const role = type === "session.input_transcript.delta" ? "user" : "assistant";
     if (state.speaker && state.speaker !== role) {
-      const text = (state.speaker === "user" ? state.user : state.assistant).trim();
-      if (text) effects.push({ type: "flush", role: state.speaker, text });
-      if (state.speaker === "user") state.user = "";
-      else state.assistant = "";
+      // Always persist the previous speaker's buffer. Sideband merge collapses true scraps.
+      if (state.speaker === "user") flushUser(state, effects);
+      else flushAssistant(state, effects);
     }
     state.speaker = role;
     if (role === "user") state.user += delta;
@@ -100,6 +118,9 @@ export function reduceLiveEvent(state: LiveReduceState, event: unknown): LiveEff
   }
 
   if (type === "session.paused") {
+    flushUser(state, effects);
+    flushAssistant(state, effects);
+    state.speaker = null;
     effects.push({ type: "paused" });
     return effects;
   }
@@ -109,14 +130,8 @@ export function reduceLiveEvent(state: LiveReduceState, event: unknown): LiveEff
   }
 
   if (type === "session.closed") {
-    const textUser = state.user.trim();
-    const textAssistant = state.assistant.trim();
-    if (state.speaker === "user" && textUser) effects.push({ type: "flush", role: "user", text: textUser });
-    if (state.speaker === "assistant" && textAssistant) effects.push({ type: "flush", role: "assistant", text: textAssistant });
-    if (state.speaker !== "user" && textUser) effects.push({ type: "flush", role: "user", text: textUser });
-    if (state.speaker !== "assistant" && textAssistant) effects.push({ type: "flush", role: "assistant", text: textAssistant });
-    state.user = "";
-    state.assistant = "";
+    flushUser(state, effects);
+    flushAssistant(state, effects);
     state.speaker = null;
     effects.push({ type: "closed", usage: usageFrom(row.usage) });
     return effects;
@@ -145,6 +160,7 @@ export function reduceLiveEvent(state: LiveReduceState, event: unknown): LiveEff
   }
 
   if (inner.type === "response.completed" || inner.type === "response.done") {
+    flushAssistant(state, effects);
     const response = asRecord(inner.response);
     const responseId = typeof response?.id === "string" ? response.id : eventId || `resp-${state.countedResponses.size}`;
     const tokens = tokenPair(response?.usage);
@@ -163,12 +179,24 @@ export function reduceLiveEvent(state: LiveReduceState, event: unknown): LiveEff
 
 export function flushRemainder(state: LiveReduceState): LiveEffect[] {
   const effects: LiveEffect[] = [];
-  const user = state.user.trim();
-  const assistant = state.assistant.trim();
-  if (user) effects.push({ type: "flush", role: "user", text: user });
-  if (assistant) effects.push({ type: "flush", role: "assistant", text: assistant });
-  state.user = "";
-  state.assistant = "";
+  flushUser(state, effects);
+  flushAssistant(state, effects);
   state.speaker = null;
   return effects;
+}
+
+/**
+ * Merge same-role scraps safely.
+ * Extend when one is a prefix of the other; otherwise keep both ideas joined.
+ * Never drop longer content via endsWith/includes heuristics.
+ */
+export function mergeTranscript(previous: string, next: string): string {
+  const a = previous.trim();
+  const b = next.trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (b.startsWith(a)) return b;
+  if (a.startsWith(b)) return a;
+  const gap = /[.!?…]$/.test(a) || /^[,.;:!?]/.test(b) ? "" : " ";
+  return `${a}${gap}${b}`;
 }

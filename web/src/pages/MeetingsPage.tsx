@@ -41,12 +41,24 @@ interface Notice {
   kind: string;
 }
 
+function statusLine(krisp: Connection): string {
+  if (krisp.paused) return "Paused. Nothing new will draft until you resume.";
+  if (!krisp.hasApiKey) return "Connected. Add your Krisp API key next.";
+  if (!krisp.processingEnabled || krisp.mode === "off") {
+    return "Ready. Start drafting when you want Taskr to read meetings.";
+  }
+  if (krisp.mode === "live") return "Live. Approved follow-ups can become tasks.";
+  return "Drafting on · review only · no tasks created yet";
+}
+
 export function MeetingsPage() {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [secretOnce, setSecretOnce] = useState<CreateConnection | null>(null);
   const [apiKey, setApiKey] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -66,6 +78,7 @@ export function MeetingsPage() {
   }, [refresh]);
 
   const krisp = connections[0];
+  const draftingArmed = !!krisp && krisp.hasApiKey && krisp.processingEnabled && krisp.mode !== "off";
 
   async function connect() {
     setError(null);
@@ -82,13 +95,33 @@ export function MeetingsPage() {
   async function saveKey() {
     if (!krisp) return;
     setError(null);
+    setMessage(null);
+    setSavingKey(true);
     try {
       await api.post(`/integrations/${krisp.id}/api-key`, { apiKey });
       setApiKey("");
-      setMessage("Krisp API key saved.");
       await refresh();
+      setMessage("Key saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save API key");
+    } finally {
+      setSavingKey(false);
+    }
+  }
+
+  async function startDrafting() {
+    if (!krisp) return;
+    setError(null);
+    setMessage(null);
+    setStarting(true);
+    try {
+      await api.patch(`/integrations/${krisp.id}`, { processingEnabled: true, mode: "shadow" });
+      await refresh();
+      setMessage("Drafting on. New meetings show up under Follow-ups.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start drafting");
+    } finally {
+      setStarting(false);
     }
   }
 
@@ -119,7 +152,7 @@ export function MeetingsPage() {
         <Link to="/account">Account</Link>
       </p>
       <h1>Integrations</h1>
-      <p className="muted small">Connect Krisp. Review publishes a useful task without opening the transcript to Talk.</p>
+      <p className="muted small">Turn meeting follow-ups into tasks you review first.</p>
       {error && <p className="muted small">{error}</p>}
       {message && <p className="muted small">{message}</p>}
 
@@ -132,48 +165,52 @@ export function MeetingsPage() {
         )}
         {krisp && (
           <>
-            <p className="muted small">
-              Mode: {krisp.mode}. Health: {krisp.health}. Processing: {krisp.processingEnabled ? "on" : "off"}.
-            </p>
-            <p className="muted small">Webhook URL</p>
-            <code className="small">{krisp.webhookUrl}</code>
-            <p className="muted small">Header: Authorization — Bearer &lt;secret&gt;</p>
+            <p className="muted small">{statusLine(krisp)}</p>
             {secretOnce && (
-              <p className="muted small">
-                Secret (once): <code>{secretOnce.webhookSecret}</code>
-              </p>
+              <>
+                <p className="muted small">In Krisp → Integrations → Webhook, paste this URL and secret.</p>
+                <code className="small">{secretOnce.webhookUrl}</code>
+                <p className="muted small">Header: Authorization · value: Bearer &lt;secret&gt;</p>
+                <p className="muted small">
+                  Secret (copy now — shown once): <code>{secretOnce.webhookSecret}</code>
+                </p>
+              </>
+            )}
+            {!secretOnce && !krisp.hasApiKey && krisp.webhookUrl && (
+              <>
+                <p className="muted small">Webhook URL</p>
+                <code className="small">{krisp.webhookUrl}</code>
+                <p className="muted small">Header: Authorization · Bearer &lt;secret&gt;</p>
+              </>
+            )}
+            {!krisp.hasApiKey && (
+              <>
+                <label className="muted small">
+                  Krisp read-only API key
+                  <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" autoComplete="off" />
+                </label>
+                <button type="button" onClick={saveKey} disabled={savingKey || !apiKey.trim()}>
+                  {savingKey ? "Saving…" : "Save API key"}
+                </button>
+              </>
             )}
             <div className="focus-row">
-              <button type="button" onClick={() => patch({ processingEnabled: true })}>
-                Enable processing
+              {!draftingArmed ? (
+                <button type="button" onClick={startDrafting} disabled={starting || !krisp.hasApiKey}>
+                  {starting ? "Starting…" : "Start drafting from Krisp"}
+                </button>
+              ) : (
+                <button type="button" onClick={() => patch({ paused: !krisp.paused })}>
+                  {krisp.paused ? "Resume drafting" : "Pause drafting"}
+                </button>
+              )}
+              <button type="button" onClick={() => api.post(`/integrations/${krisp.id}/discover`, {}).then(refresh)}>
+                Scan past meetings
               </button>
-              <button type="button" onClick={() => patch({ mode: "shadow" })}>
-                Shadow
-              </button>
-              <button
-                type="button"
-                onClick={() => patch({ legacyWriterRetired: true, mode: "live" })}
-                disabled={!krisp.legacyWriterRetired && krisp.mode === "live"}
-              >
-                Live after cutover
-              </button>
-              <button type="button" onClick={() => patch({ paused: !krisp.paused })}>
-                {krisp.paused ? "Resume" : "Pause"}
+              <button type="button" onClick={() => api.post(`/integrations/${krisp.id}/disconnect`, {}).then(refresh)}>
+                Disconnect Krisp
               </button>
             </div>
-            <label className="muted small">
-              Read-only API key
-              <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" />
-            </label>
-            <button type="button" onClick={saveKey} disabled={!apiKey.trim()}>
-              Save API key
-            </button>
-            <button type="button" onClick={() => api.post(`/integrations/${krisp.id}/discover`, {}).then(refresh)}>
-              Discover meetings
-            </button>
-            <button type="button" onClick={() => api.post(`/integrations/${krisp.id}/disconnect`, {}).then(refresh)}>
-              Disconnect
-            </button>
           </>
         )}
       </section>
@@ -194,25 +231,24 @@ export function MeetingsPage() {
       </section>
 
       <section className="account-block">
-        <h2>Review</h2>
-        {candidates.length === 0 && <p className="muted small">No candidates yet.</p>}
+        <h2>Follow-ups to review</h2>
+        {candidates.length === 0 && <p className="muted small">None yet. After a Krisp meeting, drafts show up here.</p>}
         <ul className="memory-list">
           {candidates.map((candidate) => (
             <li key={candidate.id}>
               <span>
                 <strong>{candidate.publishedPreview.title}</strong>
-                <em>
-                  {" "}
-                  ({candidate.group}/{candidate.publicationOutcome})
-                </em>
-                {candidate.evidence?.quote ? <p className="muted small">Evidence: {candidate.evidence.quote}</p> : null}
+                {candidate.publishedPreview.nextStep ? (
+                  <p className="muted small">{candidate.publishedPreview.nextStep}</p>
+                ) : null}
+                {candidate.evidence?.quote ? <p className="muted small">{candidate.evidence.quote}</p> : null}
               </span>
               <span className="focus-row">
                 <button type="button" onClick={() => decide(candidate.id, "publish")}>
-                  Publish
+                  Add to tasks
                 </button>
                 <button type="button" onClick={() => decide(candidate.id, "keep_restricted")}>
-                  Keep
+                  Keep private
                 </button>
                 <button type="button" onClick={() => decide(candidate.id, "dismiss")}>
                   Dismiss

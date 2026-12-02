@@ -4,7 +4,7 @@ import SwiftUI
 struct MacAccount: View {
     @EnvironmentObject private var model: MacModel
     @Environment(\.macColors) private var palette
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void = {}
     @State private var buckets: [MacBucket] = []
     @State private var newName = ""
     @State private var newColor = Color(red: 0.30, green: 0.62, blue: 0.44)
@@ -20,10 +20,17 @@ struct MacAccount: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
+                Button {
+                    onClose()
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                Spacer()
                 Text("Account").font(.headline)
                 Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                Color.clear.frame(width: 52, height: 1)
             }
             .padding(16)
             ScrollView {
@@ -139,14 +146,14 @@ struct MacAccount: View {
                     Button(model.user?.isGuest == true ? "End guest" : "Log out", role: .destructive) {
                         Task {
                             await model.logout()
-                            dismiss()
+                            onClose()
                         }
                     }
                 }
                 .padding(16)
             }
         }
-        .frame(width: 440, height: 560)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.bg)
         .task { await load() }
     }

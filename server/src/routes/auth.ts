@@ -25,7 +25,10 @@ function authBody(
   user: { id: string; email: string; displayName: string },
   prefs: Prefs | null,
 ) {
-  const focus = prefs?.assistantFocus === "chat" || prefs?.assistantFocus === "both" ? prefs.assistantFocus : "task";
+  const focus =
+    prefs?.assistantFocus === "chat" || prefs?.assistantFocus === "task" || prefs?.assistantFocus === "both"
+      ? prefs.assistantFocus
+      : "both";
   const win = prefs?.winMinutes;
   return {
     ...publicUser(user, prefs?.timezone ?? "UTC"),

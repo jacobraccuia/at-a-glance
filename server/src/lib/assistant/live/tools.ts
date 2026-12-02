@@ -212,11 +212,12 @@ export async function executeTool(userId: string, name: string, argsJson: string
 
 export async function noteToolResult(conversationId: string, outcome: ToolOutcome) {
   if (!outcome.changed && !outcome.confirmation_required) return;
+  // system channel = tool ledger, not spoken chat (keeps the transcript readable)
   await prisma.assistantMessage.create({
     data: {
       conversationId,
       role: "assistant",
-      channel: "voice",
+      channel: "system",
       content: outcome.summary,
       actions: [outcome] as object[],
     },

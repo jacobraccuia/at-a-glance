@@ -73,18 +73,7 @@ export class LiveSideband {
     const effects = reduceLiveEvent(this.state, parsed);
     for (const effect of effects) {
       if (effect.type === "flush") {
-        await prisma.assistantMessage.create({
-          data: {
-            conversationId: this.conversationId,
-            role: effect.role,
-            content: effect.text,
-            channel: "voice",
-          },
-        });
-        await prisma.assistantConversation.update({
-          where: { id: this.conversationId },
-          data: { updatedAt: new Date() },
-        });
+        await this.persistFlush(effect.role, effect.text);
       } else if (effect.type === "tool") {
         await this.runTool(effect.delegationId, effect.callId, effect.name, effect.arguments);
       } else if (effect.type === "continue") {
@@ -103,6 +92,50 @@ export class LiveSideband {
         this.closeWait?.();
       }
     }
+  }
+
+  /**
+   * Save a turn. Only fold into the previous row when this text is clearly
+   * the same utterance growing (prefix). Never concatenate unrelated turns.
+   */
+  private async persistFlush(role: "user" | "assistant", text: string) {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const last = await prisma.assistantMessage.findFirst({
+      where: { conversationId: this.conversationId, channel: "voice" },
+      orderBy: { createdAt: "desc" },
+    });
+    if (last && last.role === role) {
+      const prev = last.content.trim();
+      if (trimmed.startsWith(prev)) {
+        if (trimmed !== prev) {
+          await prisma.assistantMessage.update({
+            where: { id: last.id },
+            data: { content: trimmed },
+          });
+        }
+        await prisma.assistantConversation.update({
+          where: { id: this.conversationId },
+          data: { updatedAt: new Date() },
+        });
+        return;
+      }
+      if (prev.startsWith(trimmed)) {
+        return;
+      }
+    }
+    await prisma.assistantMessage.create({
+      data: {
+        conversationId: this.conversationId,
+        role,
+        content: trimmed,
+        channel: "voice",
+      },
+    });
+    await prisma.assistantConversation.update({
+      where: { id: this.conversationId },
+      data: { updatedAt: new Date() },
+    });
   }
 
   private async runTool(delegationId: string | null, callId: string, name: string, args: string) {
@@ -193,14 +226,7 @@ export class LiveSideband {
   private async flushTail() {
     for (const effect of flushRemainder(this.state)) {
       if (effect.type !== "flush") continue;
-      await prisma.assistantMessage.create({
-        data: {
-          conversationId: this.conversationId,
-          role: effect.role,
-          content: effect.text,
-          channel: "voice",
-        },
-      });
+      await this.persistFlush(effect.role, effect.text);
     }
   }
 }

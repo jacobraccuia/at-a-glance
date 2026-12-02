@@ -70,6 +70,13 @@ describe("live modes", () => {
     expect(spoken).not.toContain("Wait a beat");
     expect(backend).toContain("call create_task for every item");
   });
+
+  it("tells Talk to answer questions with substance", () => {
+    const spoken = liveInstructions(puck, "both", "talk");
+    expect(spoken).toContain("Answer questions directly");
+    expect(spoken).toContain("Do not reply with only 'you can leave notes'");
+    expect(spoken).not.toContain("Do not chat");
+  });
 });
 
 describe("live events", () => {
@@ -86,6 +93,29 @@ describe("live events", () => {
       delta: "Hi",
     });
     expect(effects).toEqual([{ type: "flush", role: "user", text: "Hello there" }]);
+  });
+
+  it("flushes assistant on speaker switch so turns are saved even without response.done", () => {
+    const state = freshLiveState();
+    reduceLiveEvent(state, {
+      type: "session.output_transcript.delta",
+      event_id: "a1",
+      delta: "You should get milk and eggs.",
+    });
+    const switched = reduceLiveEvent(state, {
+      type: "session.input_transcript.delta",
+      event_id: "u1",
+      delta: "Thanks",
+    });
+    expect(switched.filter((effect) => effect.type === "flush")).toEqual([
+      { type: "flush", role: "assistant", text: "You should get milk and eggs." },
+    ]);
+  });
+
+  it("merges prefix scraps without dropping the longer line", async () => {
+    const { mergeTranscript } = await import("../src/lib/assistant/live/events.js");
+    expect(mergeTranscript("You should get milk", "You should get milk and eggs")).toBe("You should get milk and eggs");
+    expect(mergeTranscript("Buy milk", "And also bread")).toBe("Buy milk And also bread");
   });
 
   it("dedupes replayed events and asks the backend to continue after a tool call", () => {

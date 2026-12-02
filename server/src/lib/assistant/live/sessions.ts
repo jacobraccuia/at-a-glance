@@ -1,7 +1,14 @@
 import { prisma } from "../../../db/client.js";
 import { personalityById } from "../../../config/personalities.js";
 import { getCurrentDateInTimeZone } from "../../timezone.js";
-import { backendInstructions, callModeOf, focusOf, liveInstructions, type CallMode } from "./prompts.js";
+import {
+  backendInstructions,
+  callModeOf,
+  focusOf,
+  liveInstructions,
+  talkGreeting,
+  type CallMode,
+} from "./prompts.js";
 import { memoryPacket, saveMemories, type MemoryDraft } from "./memory.js";
 import { LIVE_TOOLS, safetyId } from "./tools.js";
 import { createResponse, liveKey } from "./openaiHttp.js";
@@ -59,7 +66,7 @@ export async function openLiveSession(userId: string, sdp: string, conversationI
     orderBy: { createdAt: "asc" },
     take: 12,
   });
-  const input = [
+  const input: Array<Record<string, unknown>> = [
     {
       type: "message",
       role: "developer",
@@ -67,6 +74,14 @@ export async function openLiveSession(userId: string, sdp: string, conversationI
     },
     ...historyItems(prior),
   ];
+  // Talk opens with a short greeting. Add stays silent until they dictate.
+  if (mode === "talk") {
+    input.push({
+      type: "message",
+      role: "developer",
+      content: [{ type: "input_text", text: talkGreeting(personality) }],
+    });
+  }
   const res = await fetch(LIVE_URL, {
     method: "POST",
     headers: {
@@ -78,8 +93,11 @@ export async function openLiveSession(userId: string, sdp: string, conversationI
         model: "gpt-live-1.1",
         instructions: liveInstructions(personality, prefs.assistantFocus, mode),
         audio: { output: { voice: personality.voice } },
-        wake_policy: { type: "speech" },
-        idle_timeout_s: 20,
+        // Talk: no speech-wake so the seeded greeting can play first.
+        // Add: wait for dictation before the model speaks.
+        ...(mode === "add"
+          ? { wake_policy: { type: "speech" as const }, idle_timeout_s: 20 }
+          : { idle_timeout_s: 45 }),
         safety_identifier: safetyId(userId),
         input,
         delegation: {

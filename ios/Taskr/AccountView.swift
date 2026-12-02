@@ -18,7 +18,7 @@ struct AccountView: View {
     @State private var calendarDenied = false
     @State private var assistantChoices = AssistantChoice.builtin
     @State private var personalityId = "puck"
-    @State private var focus = "task"
+    @State private var focus = "both"
     @State private var savedFocus = "task"
     @State private var focusReady = false
     @State private var memories: [MemoryRow] = []
@@ -117,7 +117,7 @@ struct AccountView: View {
                     Text("Chat").tag("chat")
                 }
                 .pickerStyle(.segmented)
-                Text("Tasks keeps her on the list. Chat lets her talk more. She stays an assistant, not a therapist.")
+                Text("Both is the default: capture tasks and answer questions. Tasks stays list-only. Chat leans conversational. She stays an assistant, not a therapist.")
                     .font(.footnote)
                     .foregroundStyle(palette.muted)
                 if let personalityError {

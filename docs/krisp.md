@@ -12,7 +12,7 @@ Taskr can receive Krisp transcript events, extract personal actions, and publish
 6. Select **Transcript created** (optional: Note generated; both converge on one job).
 7. Save, then **Send sample note** in Krisp and confirm Taskr health shows an event.
 8. In Krisp API settings, create a **Read** key. Paste it into Taskr. Taskr validates with `GET /me`.
-9. Enable processing. Leave publication on **review**. Keep mode **shadow** until cutover.
+9. Tap **Start drafting from Krisp**. That turns drafting on in review-only mode (no tasks created until you approve).
 
 Use a personal webhook. Krisp’s team webhook can fire for other people’s meetings when access is “Anyone in your Krisp team” or broader.
 
@@ -43,7 +43,7 @@ Deploying code does not flip live mode or stop the Codex automation.
 
 1. Dry-run ledger import: `npm run import-ledger -- --email <email> --ledger <path> --ack <path> --dry-run`
 2. Apply import with `--backup-dir` when ready
-3. Connect Krisp, enable processing, run shadow
+3. Connect Krisp, then **Start drafting from Krisp**
 4. Compare shadow candidates with the ledger
 5. Stop the Codex automation by hand
 6. Set `legacyWriterRetired` and switch mode to `live`

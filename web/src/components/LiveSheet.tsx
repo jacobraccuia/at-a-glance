@@ -9,6 +9,7 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  channel?: string;
 }
 
 interface LiveConversation {
@@ -17,12 +18,16 @@ interface LiveConversation {
   messages: ChatMessage[];
 }
 
+function chatMessages(messages: ChatMessage[] | undefined): ChatMessage[] {
+  return coalesceMessages((messages ?? []).filter((message) => message.channel !== "system"));
+}
+
 const PHASE_LABEL: Record<Phase, string> = {
-  connecting: "Connecting",
-  listening: "You can talk",
+  connecting: "Connecting…",
+  listening: "Listening",
   speaking: "Puck is talking",
   thinking: "Adding them",
-  reconnecting: "Connecting",
+  reconnecting: "Connecting…",
   ended: "Ended",
   failed: "Voice is down",
 };
@@ -32,6 +37,25 @@ interface HeldMic {
   release: () => void;
   stop: () => void;
   level: () => number;
+}
+
+/** Collapse true scraps only (prefix overlap). Keep separate same-role turns readable. */
+function coalesceMessages(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  for (const message of messages) {
+    const b = message.content.trim();
+    if (!b) continue;
+    const last = out[out.length - 1];
+    if (last && last.role === message.role) {
+      const a = last.content.trim();
+      if (b.startsWith(a) || a.startsWith(b)) {
+        out[out.length - 1] = { ...last, content: b.length >= a.length ? b : a };
+        continue;
+      }
+    }
+    out.push({ ...message, content: b });
+  }
+  return out;
 }
 
 function rms(samples: Float32Array) {
@@ -205,7 +229,7 @@ export function LiveSheet() {
   const loadConversation = useCallback(async () => {
     const conversation = await api.get<LiveConversation>("/assistant/live/conversation");
     setConversationId(conversation.id);
-    setMessages(conversation.messages ?? []);
+    setMessages(chatMessages(conversation.messages));
     const people = await api.get<Array<{ id: string; name: string }>>("/assistant/personalities");
     setPersonality(people.find((person) => person.id === conversation.personalityId)?.name ?? "Puck");
     return conversation.id;
@@ -351,17 +375,8 @@ export function LiveSheet() {
           .get<{ changeSeq: number }>(`/assistant/live/sessions/${current}`)
           .then((row) => {
             if (seenChange >= 0 && row.changeSeq !== seenChange) {
+              // Tasks changed — do not rewrite the live transcript (that scrambled bubbles).
               window.dispatchEvent(new CustomEvent("taskr-tasks-changed"));
-              api.get<LiveConversation>(`/assistant/live/conversation`).then((conversation) => {
-                if (conversation.id !== id) return;
-                setMessages((local) => {
-                  const saved = conversation.messages ?? [];
-                  const tail = local.filter((message) => message.id.startsWith("live-"));
-                  const last = saved[saved.length - 1];
-                  const extra = tail.filter((message) => !(last && last.role === message.role && last.content === message.content));
-                  return [...saved, ...extra];
-                });
-              }).catch(() => undefined);
             }
             seenChange = row.changeSeq;
           })
@@ -442,9 +457,18 @@ export function LiveSheet() {
   function appendSpoken(role: "user" | "assistant", delta: string) {
     if (!delta) return;
     setMessages((current) => {
-      const last = current[current.length - 1];
-      if (last?.id.startsWith("live-") && last.role === role) {
-        return [...current.slice(0, -1), { ...last, content: last.content + delta }];
+      for (let i = current.length - 1; i >= 0; i -= 1) {
+        if (current[i].role !== role) continue;
+        const after = current.slice(i + 1);
+        const onlyBlips = after.every(
+          (message) => message.id.startsWith("live-") && message.content.trim().length < 24 && !/[.!?…]/.test(message.content),
+        );
+        if (after.length === 0 || onlyBlips) {
+          const next = current.slice(0, i + 1);
+          next[i] = { ...next[i], id: `live-${role}`, content: next[i].content + delta };
+          return next;
+        }
+        break;
       }
       const kept = current.map((message) => (message.id.startsWith("live-") ? { ...message, id: `kept-${message.id}` } : message));
       return [...kept, { id: `live-${role}`, role, content: delta }];

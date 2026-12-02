@@ -43,16 +43,7 @@ connectionsRouter.get("/", async (req, res) => {
       apiKeyCiphertext: true,
     },
   });
-  res.json(
-    rows.map((row) => ({
-      ...row,
-      hasWebhookSecret: Boolean(row.webhookSecretHash),
-      hasApiKey: Boolean(row.apiKeyCiphertext),
-      webhookSecretHash: undefined,
-      apiKeyCiphertext: undefined,
-      webhookUrl: absoluteWebhookUrl(req, row.id),
-    }))
-  );
+  res.json(rows.map((row) => publicConnection(req, row)));
 });
 
 connectionsRouter.post("/krisp", async (req, res) => {
@@ -134,7 +125,7 @@ connectionsRouter.post("/:id/api-key", async (req, res) => {
       health: "key_ok",
     },
   });
-  res.json({ ok: true, identity: validation.identity });
+  res.json({ ok: true, identity: String(validation.identity) });
 });
 
 connectionsRouter.patch("/:id", async (req, res) => {
@@ -195,7 +186,7 @@ connectionsRouter.patch("/:id", async (req, res) => {
     }
   }
 
-  res.json(updated);
+  res.json(publicConnection(req, updated));
 });
 
 connectionsRouter.post("/:id/disconnect", async (req, res) => {
@@ -267,29 +258,6 @@ connectionsRouter.post("/:id/discover", async (req, res) => {
   res.json({ ok: true, queued: imported });
 });
 
-connectionsRouter.get("/:id/sources", async (req, res) => {
-  const connection = await connectionForUser(req.session.userId!, req.params.id);
-  if (!connection) return res.status(404).json({ error: "Not found" });
-  const sources = await prisma.sourceRecord.findMany({
-    where: { connectionId: connection.id },
-    orderBy: { updatedAt: "desc" },
-    take: 100,
-  });
-  res.json(
-    sources.map((source) => ({
-      id: source.id,
-      providerObjectId: source.providerObjectId,
-      processingState: source.processingState,
-      coverage: source.coverage,
-      exclusionState: source.exclusionState,
-      startedAt: source.startedAt,
-      // Title only when not excluded.
-      title: source.exclusionState ? null : source.eligibleTitle,
-      sourceLink: source.exclusionState ? null : source.sourceLink,
-    }))
-  );
-});
-
 connectionsRouter.get("/candidates", async (req, res) => {
   const userId = req.session.userId!;
   const rows = await prisma.candidate.findMany({
@@ -319,6 +287,29 @@ connectionsRouter.get("/candidates", async (req, res) => {
     });
   }
   res.json(out);
+});
+
+connectionsRouter.get("/:id/sources", async (req, res) => {
+  const connection = await connectionForUser(req.session.userId!, req.params.id);
+  if (!connection) return res.status(404).json({ error: "Not found" });
+  const sources = await prisma.sourceRecord.findMany({
+    where: { connectionId: connection.id },
+    orderBy: { updatedAt: "desc" },
+    take: 100,
+  });
+  res.json(
+    sources.map((source) => ({
+      id: source.id,
+      providerObjectId: source.providerObjectId,
+      processingState: source.processingState,
+      coverage: source.coverage,
+      exclusionState: source.exclusionState,
+      startedAt: source.startedAt,
+      // Title only when not excluded.
+      title: source.exclusionState ? null : source.eligibleTitle,
+      sourceLink: source.exclusionState ? null : source.sourceLink,
+    }))
+  );
 });
 
 connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
@@ -487,4 +478,46 @@ function absoluteWebhookUrl(req: { protocol: string; get: (name: string) => stri
   const host = req.get("host") ?? "localhost";
   const proto = process.env.NODE_ENV === "production" ? "https" : req.protocol;
   return `${proto}://${host}/api/integrations/krisp/webhook/${connectionId}`;
+}
+
+type ConnectionRow = {
+  id: string;
+  provider: string;
+  enabled: boolean;
+  mode: string;
+  paused: boolean;
+  health: string;
+  lastEventAt: Date | null;
+  lastSuccessAt: Date | null;
+  processingEnabled: boolean;
+  automaticIngestion: boolean;
+  legacyWriterRetired: boolean;
+  organizationId: string | null;
+  createdAt: Date;
+  webhookSecretHash?: string | null;
+  apiKeyCiphertext?: string | null;
+};
+
+function publicConnection(
+  req: { protocol: string; get: (name: string) => string | undefined },
+  row: ConnectionRow
+) {
+  return {
+    id: row.id,
+    provider: row.provider,
+    enabled: row.enabled,
+    mode: row.mode,
+    paused: row.paused,
+    health: row.health,
+    lastEventAt: row.lastEventAt,
+    lastSuccessAt: row.lastSuccessAt,
+    processingEnabled: row.processingEnabled,
+    automaticIngestion: row.automaticIngestion,
+    legacyWriterRetired: row.legacyWriterRetired,
+    organizationId: row.organizationId,
+    createdAt: row.createdAt,
+    hasWebhookSecret: Boolean(row.webhookSecretHash),
+    hasApiKey: Boolean(row.apiKeyCiphertext),
+    webhookUrl: absoluteWebhookUrl(req, row.id),
+  };
 }

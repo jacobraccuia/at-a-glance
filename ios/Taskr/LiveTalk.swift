@@ -30,12 +30,16 @@ private struct LiveLine: Decodable, Identifiable {
     let id: String
     let role: String
     let content: String
+    var channel: String?
 
-    init(id: String, role: String, content: String) {
+    init(id: String, role: String, content: String, channel: String? = nil) {
         self.id = id
         self.role = role
         self.content = content
+        self.channel = channel
     }
+
+    var isChat: Bool { channel != "system" }
 }
 
 private struct LiveTextResult: Decodable {
@@ -134,11 +138,15 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
         audioWatch.removeAll()
         poll?.cancel()
         speakReset?.cancel()
+        commitSpoken()
         let id = sessionId
         sessionId = nil
+        channel?.delegate = nil
         channel = nil
+        pc?.delegate = nil
         pc?.close()
         pc = nil
+        factory = nil
         mic.stop()
         phase = .ended
         if let id {
@@ -181,9 +189,12 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
         silence?.cancel()
         let id = sessionId
         sessionId = nil
+        channel?.delegate = nil
         channel = nil
+        pc?.delegate = nil
         pc?.close()
         pc = nil
+        factory = nil
         phase = .connecting
         mic.hold()
         if let id {
@@ -213,6 +224,14 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             return
         }
         mic.reactivate()
+        // Tear down any prior WebRTC factory before building a new one — reuse races abort().
+        channel?.delegate = nil
+        channel = nil
+        pc?.delegate = nil
+        pc?.close()
+        pc = nil
+        factory = nil
+
         let factory = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: nil, audioDevice: mic)
         self.factory = factory
         let config = RTCConfiguration()
@@ -342,11 +361,11 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
     private func startPoll() {
         poll?.cancel()
         seenChange = -1
+        // Poll tasks only. Never rewrite the on-screen chat mid-call — that was scrambling bubbles.
         poll = Task { [weak self] in
             while let self, !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let id = self.sessionId else { return }
-                await self.reloadLines()
                 if let row: LivePoll = try? await self.api.get("assistant/live/sessions/\(id)") {
                     if self.seenChange >= 0, row.changeSeq != self.seenChange {
                         self.onTasksChanged?()
@@ -363,7 +382,7 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
     private func pushMode() {
         let content = mode == "add"
             ? "Mode Add. A list is an order. Create every item before you speak. Then say only: Those were added. Do not ask permission. Do not read the list back. Speak briskly."
-            : "Mode Talk. Create a clear task request before you speak. Then one short line that it was added. Do not ask permission. Do not read every title back. Speak briskly."
+            : "Mode Talk. Answer questions with useful content. Create clear task requests when asked. Confirm adds in one short line. Do not dodge with 'leave notes'. Speak in complete thoughts."
         sendEvent([
             "type": "session.instructions.append",
             "event_id": "mode-\(Int(Date().timeIntervalSince1970))",
@@ -377,31 +396,42 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
         channel?.sendData(RTCDataBuffer(data: data, isBinary: false))
     }
 
-    func reloadLines() async {
-        if let conversation: LiveConversation = try? await api.get("assistant/live/conversation"),
-           conversation.id == conversationId {
-            lines = conversation.messages
-            let spoken = liveText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let last = lines.last, last.role == liveRole, !spoken.isEmpty,
-               last.content == spoken || last.content.hasPrefix(spoken) || spoken.hasPrefix(last.content) {
-                liveRole = nil
-                liveText = ""
-                caption = ""
-            }
-        }
+    /// Seed history once. During the call, the data channel owns the transcript.
+    func loadChatHistory() async {
+        guard let conversation: LiveConversation = try? await api.get("assistant/live/conversation"),
+              conversation.id == conversationId else { return }
+        lines = conversation.messages.filter(\.isChat).map {
+            LiveLine(id: $0.id, role: $0.role, content: $0.content.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.filter { !$0.content.isEmpty }
     }
 
     private func appendSpoken(role: String, delta: String) {
-        if let liveRole, liveRole != role { commitSpoken() }
+        guard !delta.isEmpty else { return }
+        if let liveRole, liveRole != role {
+            commitSpoken()
+        }
         liveRole = role
         liveText += delta
         caption = liveText
     }
 
+    /// Seal the live caption into one bubble. Only extends the last bubble when it is the same utterance.
     private func commitSpoken() {
         let text = liveText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let liveRole, !text.isEmpty, lines.last?.content != text || lines.last?.role != liveRole {
-            lines.append(LiveLine(id: "live-\(UUID().uuidString)", role: liveRole, content: text))
+        if let liveRole, !text.isEmpty {
+            if let idx = lines.indices.last, lines[idx].role == liveRole {
+                let prior = lines[idx].content
+                if text.hasPrefix(prior) || prior.hasPrefix(text) {
+                    let best = text.count >= prior.count ? text : prior
+                    if best != prior {
+                        lines[idx] = LiveLine(id: lines[idx].id, role: liveRole, content: best)
+                    }
+                } else {
+                    lines.append(LiveLine(id: "live-\(UUID().uuidString)", role: liveRole, content: text))
+                }
+            } else {
+                lines.append(LiveLine(id: "live-\(UUID().uuidString)", role: liveRole, content: text))
+            }
         }
         liveRole = nil
         liveText = ""
@@ -431,10 +461,11 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             phase = .speaking
             appendSpoken(role: "assistant", delta: delta)
             speakReset?.cancel()
+            // Do not commit on a short pause mid-sentence — that split Puck into broken bubbles.
+            // Commit when the user starts talking, on idle pause, or when the call ends.
             speakReset = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                try? await Task.sleep(nanoseconds: 2_400_000_000)
                 guard let self, self.phase == .speaking else { return }
-                self.commitSpoken()
                 self.phase = .listening
             }
         } else if type == "session.input_transcript.delta" {
@@ -442,7 +473,10 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             appendSpoken(role: "user", delta: event["delta"] as? String ?? "")
         } else if type == "session.delegation.created" {
             phase = .thinking
-        } else if type == "session.paused" || type == "session.resumed" {
+        } else if type == "session.paused" {
+            commitSpoken()
+            phase = .listening
+        } else if type == "session.resumed" {
             phase = .listening
         }
     }
@@ -616,8 +650,13 @@ struct LiveTalkSheet: View {
     private var spokenLines: [LiveLine] {
         var rows = callHolder.call?.lines ?? []
         let tail = callHolder.call?.liveText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let role = callHolder.call?.liveRole ?? "assistant"
         if !tail.isEmpty {
-            rows.append(LiveLine(id: "live-tail", role: callHolder.call?.liveRole ?? "assistant", content: tail))
+            if let last = rows.last, last.role == role,
+               tail.hasPrefix(last.content) || last.content.hasPrefix(tail) {
+                rows.removeLast()
+            }
+            rows.append(LiveLine(id: "live-tail", role: role, content: tail))
         }
         var seen = Set<String>()
         return rows.enumerated().map { index, line in
@@ -664,7 +703,9 @@ struct LiveTalkSheet: View {
             let people: [PersonalityOption] = (try? await model.api.get("assistant/personalities")) ?? []
             let call = LiveCall(api: model.api, conversationId: conversation.id, mic: earlyMic)
             call.mode = callMode
-            call.lines = conversation.messages
+            call.lines = conversation.messages.filter(\.isChat).map {
+                LiveLine(id: $0.id, role: $0.role, content: $0.content.trimmingCharacters(in: .whitespacesAndNewlines))
+            }.filter { !$0.content.isEmpty }
             call.accentHex = model.accentHex
             call.onTasksChanged = { model.boardRevision += 1 }
             call.onSilence = { model.talkOpen = false }
@@ -710,10 +751,10 @@ private struct CallPresence: View {
 
     private var status: String {
         switch phase {
-        case .connecting, .reconnecting: return "Connecting"
+        case .connecting, .reconnecting: return "Connecting…"
         case .thinking: return mode == "add" ? "Adding them" : "One moment"
         case .speaking: return "\(name) is talking"
-        case .listening: return meter.hearing ? "Hearing you" : "You can talk"
+        case .listening: return meter.hearing ? "Hearing you" : "Listening"
         case .failed: return "Voice is down"
         case .ended: return "Ended"
         }

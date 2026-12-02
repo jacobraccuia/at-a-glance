@@ -24,6 +24,15 @@ struct ReviewCandidate: Decodable, Identifiable {
         let title: String
         let nextStep: String?
         let contact: String?
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decodeIfPresent(String.self, forKey: .title) ?? "(untitled)"
+            nextStep = try c.decodeIfPresent(String.self, forKey: .nextStep)
+            contact = try c.decodeIfPresent(String.self, forKey: .contact)
+        }
+
+        private enum CodingKeys: String, CodingKey { case title, nextStep, contact }
     }
 
     struct Evidence: Decodable {
@@ -36,6 +45,25 @@ struct ReviewCandidate: Decodable, Identifiable {
     let publicationOutcome: String
     let publishedPreview: Preview
     let evidence: Evidence?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        group = try c.decode(String.self, forKey: .group)
+        publicationOutcome = try c.decode(String.self, forKey: .publicationOutcome)
+        publishedPreview = try c.decode(Preview.self, forKey: .publishedPreview)
+        if let e = try? c.decode(Evidence.self, forKey: .evidence) {
+            evidence = e
+        } else if let quote = try? c.decode(String.self, forKey: .evidence) {
+            evidence = Evidence(quote: quote, reason: nil)
+        } else {
+            evidence = nil
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, group, publicationOutcome, publishedPreview, evidence
+    }
 }
 
 struct MeetingsView: View {
@@ -47,59 +75,97 @@ struct MeetingsView: View {
     @State private var webhookUrl: String?
     @State private var apiKey = ""
     @State private var error: String?
+    @State private var note: String?
+    @State private var savingKey = false
+    @State private var starting = false
+
+    /// Processing allowed + mode not off (may still be paused).
+    private var draftingArmed: Bool {
+        guard let connection else { return false }
+        return connection.hasApiKey && connection.processingEnabled && connection.mode != "off"
+    }
 
     var body: some View {
         List {
-            Section("Krisp") {
+            Section {
+                Text("Turn meeting follow-ups into tasks you review first.")
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
                 if let connection {
-                    Text("Mode \(connection.mode). Health \(connection.health).")
+                    Text(statusLine(for: connection))
                         .foregroundStyle(palette.muted)
-                    if let webhookUrl {
+                    if let secretOnce {
+                        Text("In Krisp → Integrations → Webhook, paste this URL and the secret below.")
+                            .font(.caption)
+                            .foregroundStyle(palette.muted)
+                        if let webhookUrl {
+                            Text(webhookUrl)
+                                .font(.caption)
+                                .textSelection(.enabled)
+                        }
+                        Text("Header: Authorization · Bearer <secret>")
+                            .font(.caption)
+                            .foregroundStyle(palette.muted)
+                        Text("Secret (copy now — shown once): \(secretOnce)")
+                            .font(.caption)
+                            .textSelection(.enabled)
+                    } else if !connection.hasApiKey, let webhookUrl {
                         Text(webhookUrl)
                             .font(.caption)
                             .textSelection(.enabled)
-                    }
-                    Text("Header: Authorization Bearer <secret>")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                    if let secretOnce {
-                        Text("Secret (once): \(secretOnce)")
+                        Text("Header: Authorization · Bearer <secret>")
                             .font(.caption)
-                            .textSelection(.enabled)
+                            .foregroundStyle(palette.muted)
                     }
-                    SecureField("Read-only API key", text: $apiKey)
-                    Button("Save API key") { Task { await saveKey() } }
-                        .disabled(apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                    Button("Enable processing") { Task { await enableProcessing() } }
-                    Button("Shadow mode") { Task { await shadowMode() } }
-                    Button(connection.paused ? "Resume" : "Pause") { Task { await togglePause() } }
-                    Button("Discover meetings") { Task { await discover() } }
-                    Button("Disconnect", role: .destructive) { Task { await disconnect() } }
+                    if let note {
+                        Text(note).foregroundStyle(palette.success)
+                    }
+                    if !connection.hasApiKey {
+                        SecureField("Krisp read-only API key", text: $apiKey)
+                        Button(savingKey ? "Saving…" : "Save API key") { Task { await saveKey() } }
+                            .disabled(savingKey || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if !draftingArmed {
+                        Button(starting ? "Starting…" : "Start drafting from Krisp") {
+                            Task { await startDrafting() }
+                        }
+                        .disabled(starting || !connection.hasApiKey)
+                    } else {
+                        Button(connection.paused ? "Resume drafting" : "Pause drafting") {
+                            Task { await togglePause() }
+                        }
+                    }
+                    Button("Scan past meetings") { Task { await discover() } }
+                    Button("Disconnect Krisp", role: .destructive) { Task { await disconnect() } }
                 } else {
                     Button("Connect Krisp") { Task { await connect() } }
                 }
+            } header: {
+                Text("Krisp")
             }
 
-            Section("Review") {
+            Section("Follow-ups to review") {
                 if candidates.isEmpty {
-                    Text("No candidates yet.")
+                    Text("None yet. After a Krisp meeting, drafts show up here.")
                         .foregroundStyle(palette.muted)
                 }
                 ForEach(candidates) { candidate in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(candidate.publishedPreview.title)
                             .font(.headline)
-                        Text("\(candidate.group) · \(candidate.publicationOutcome)")
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
+                        if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
+                            Text(next)
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
+                        }
                         if let quote = candidate.evidence?.quote {
                             Text(quote)
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
                         }
                         HStack {
-                            Button("Publish") { Task { await decide(candidate.id, "publish") } }
-                            Button("Keep") { Task { await decide(candidate.id, "keep_restricted") } }
+                            Button("Add to tasks") { Task { await decide(candidate.id, "publish") } }
+                            Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
                             Button("Dismiss", role: .destructive) { Task { await decide(candidate.id, "dismiss") } }
                         }
                         .font(.caption)
@@ -116,13 +182,32 @@ struct MeetingsView: View {
         }
     }
 
+    private func statusLine(for connection: IntegrationConnection) -> String {
+        if connection.paused { return "Paused. Nothing new will draft until you resume." }
+        if !connection.hasApiKey { return "Connected. Add your Krisp API key next." }
+        if !connection.processingEnabled || connection.mode == "off" {
+            return "Ready. Start drafting when you want Taskr to read meetings."
+        }
+        if connection.mode == "live" {
+            return "Live. Approved follow-ups can become tasks."
+        }
+        return "Drafting on · review only · no tasks created yet"
+    }
+
     private func load() async {
+        error = nil
         do {
             let rows: [IntegrationConnection] = try await model.api.get("integrations")
             connection = rows.first { $0.provider == "krisp" }
             webhookUrl = connection?.webhookUrl
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        do {
             candidates = try await model.api.get("integrations/candidates")
         } catch {
+            candidates = []
             self.error = error.localizedDescription
         }
     }
@@ -140,39 +225,36 @@ struct MeetingsView: View {
 
     private func saveKey() async {
         guard let connection else { return }
+        savingKey = true
+        note = nil
+        error = nil
+        defer { savingKey = false }
         do {
-            let _: OkJSON = try await model.api.post(
+            try await model.api.postVoid(
                 "integrations/\(connection.id)/api-key",
                 body: ApiKeyBody(apiKey: apiKey)
             )
             apiKey = ""
             await load()
+            note = "Key saved."
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    private func enableProcessing() async {
+    private func startDrafting() async {
         guard let connection else { return }
+        starting = true
+        note = nil
+        error = nil
+        defer { starting = false }
         do {
             let _: IntegrationConnection = try await model.api.patch(
                 "integrations/\(connection.id)",
-                body: ProcessingBody(processingEnabled: true)
+                body: StartDraftBody()
             )
             await load()
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func shadowMode() async {
-        guard let connection else { return }
-        do {
-            let _: IntegrationConnection = try await model.api.patch(
-                "integrations/\(connection.id)",
-                body: ModeBody(mode: "shadow")
-            )
-            await load()
+            note = "Drafting on. New meetings show up under Follow-ups."
         } catch {
             self.error = error.localizedDescription
         }
@@ -196,6 +278,7 @@ struct MeetingsView: View {
         do {
             try await model.api.postVoid("integrations/\(connection.id)/discover", body: EmptyJSON())
             await load()
+            note = "Scanning past meetings…"
         } catch {
             self.error = error.localizedDescription
         }
@@ -206,6 +289,7 @@ struct MeetingsView: View {
         do {
             try await model.api.postVoid("integrations/\(connection.id)/disconnect", body: EmptyJSON())
             self.connection = nil
+            secretOnce = nil
             await load()
         } catch {
             self.error = error.localizedDescription
@@ -226,9 +310,10 @@ struct MeetingsView: View {
 }
 
 private struct EmptyJSON: Encodable {}
-private struct OkJSON: Decodable { let ok: Bool? }
 private struct ApiKeyBody: Encodable { let apiKey: String }
-private struct ProcessingBody: Encodable { let processingEnabled: Bool }
-private struct ModeBody: Encodable { let mode: String }
+private struct StartDraftBody: Encodable {
+    let processingEnabled = true
+    let mode = "shadow"
+}
 private struct PauseBody: Encodable { let paused: Bool }
 private struct DecideBody: Encodable { let action: String }

@@ -10,7 +10,7 @@ final class HeldMic: NSObject, RTCAudioDevice {
 
     func setSpeaker(_ on: Bool) {
         speakerOn = on
-        try? AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+        applyRoute()
     }
 
     private let engine = AVAudioEngine()
@@ -49,20 +49,23 @@ final class HeldMic: NSObject, RTCAudioDevice {
             self?.renderPlay(timestamp: timestamp, frameCount: frameCount, output: output) ?? noErr
         }
         source = node
-        let mute = AVAudioMixerNode()
-        mute.outputVolume = 0
+        // Keep mic in the graph for voice-processing, but never into the speaker path (sidetone).
+        let sink = AVAudioMixerNode()
+        sink.outputVolume = 0
         engine.attach(node)
-        engine.attach(mute)
+        engine.attach(sink)
         engine.connect(node, to: engine.mainMixerNode, format: playFormat)
-        engine.connect(input, to: mute, format: format)
-        engine.connect(mute, to: engine.mainMixerNode, format: format)
+        engine.connect(input, to: sink, format: format)
+        // Intentionally do not connect `sink` to mainMixer.
         engine.prepare()
         do {
             try engine.start()
             started = true
+            applyRoute()
         } catch {
             engine.stop()
             input.removeTap(onBus: 0)
+            source = nil
         }
     }
 
@@ -104,10 +107,17 @@ final class HeldMic: NSObject, RTCAudioDevice {
 
     private func configureSession() {
         let session = AVAudioSession.sharedInstance()
+        // voiceChat turns on system AEC/NS. Do not mix mic into the output graph.
         try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
         try? session.setPreferredSampleRate(48000)
         try? session.setPreferredIOBufferDuration(0.02)
-        try? session.setActive(true)
+        try? session.setActive(true, options: [])
+        applyRoute()
+    }
+
+    private func applyRoute() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.overrideOutputAudioPort(speakerOn ? .speaker : .none)
     }
 
     private func onInput(_ buffer: AVAudioPCMBuffer) {

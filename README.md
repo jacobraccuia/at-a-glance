@@ -20,15 +20,17 @@ Moving a task into a bucket teaches the next similar capture.
 Guest login for phone testing.
 The same screens are a native iPhone app in `ios/` (SwiftUI). It talks
 to the live API. Siri: Ask Puck, Talk to Puck, and Tell Puck start the call.
-Add to Tasker adds a task. Account can bias Puck toward tasks, both, or chat.
+Add to Tasker adds a task. Account can bias Puck toward tasks, both, or chat (default both).
 See `docs/implementation-plan.md`.
 
 **Live:** https://server-production-1374.up.railway.app
 
 Meeting follow-through can add tasks with `POST /api/ingest/meetings`.
 New items go to **Work** and **Later**. The same `MT-` id does not create a
-second task. Native Krisp review is under Account → Meetings; see
-`docs/krisp.md`. Legacy ingest stays until cutover.
+second task. Krisp lives under Account → Integrations / Meetings: connect,
+save a read-only key once, then **Start drafting from Krisp**. Follow-ups
+land in review before any task is created. See `docs/krisp.md`. Legacy
+ingest stays until cutover.
 
 ## Prerequisites
 
@@ -111,6 +113,7 @@ xcodebuild -project ios/Taskr.xcodeproj -scheme Taskr \
 ## Mac app
 
 Menu-bar Taskr (`macos/`). Default: menu bar only. **Settings → Show in Dock** (or right-click the menu bar icon) puts the icon in the Dock.
+Account opens in the main panel (Back), not a popup sheet.
 
 Install the latest local Release build into `/Applications` (this is the path to use day to day):
 

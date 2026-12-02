@@ -82,7 +82,7 @@ model UserPreferences {
   weekStartsOn  Int      @default(0)
   personalityId String   @default("puck")
   /// task, both, or chat. Task is the short objective default.
-  assistantFocus String  @default("task")
+  assistantFocus String  @default("both")
   /// auto, clear, warm, or dusk.
   look         String   @default("auto")
   /// all or today. Which list opens.

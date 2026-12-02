@@ -20,6 +20,8 @@ final class APIClient {
         config.httpCookieAcceptPolicy = .always
         config.httpShouldSetCookies = true
         config.httpCookieStorage = HTTPCookieStorage.shared
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: config)
     }
 
@@ -32,15 +34,11 @@ final class APIClient {
     }
 
     func postVoid(_ path: String, body: (any Encodable)? = nil) async throws {
-        let _: Empty = try await send("POST", path: path, body: body)
+        try await sendVoid("POST", path: path, body: body)
     }
 
     func discard(_ path: String) async throws {
-        var request = URLRequest(url: url(path))
-        request.httpMethod = "POST"
-        let (data, response) = try await session.data(for: request)
-        try check(response, data: data, allowEmpty: true)
-        SessionShare.persist()
+        try await sendVoid("POST", path: path, body: Optional<String>.none)
     }
 
     func patch<T: Decodable>(_ path: String, body: any Encodable) async throws -> T {
@@ -48,16 +46,13 @@ final class APIClient {
     }
 
     func delete(_ path: String) async throws {
-        var request = URLRequest(url: url(path))
-        request.httpMethod = "DELETE"
-        let (data, response) = try await session.data(for: request)
-        try check(response, data: data, allowEmpty: true)
-        SessionShare.persist()
+        try await sendVoid("DELETE", path: path, body: Optional<String>.none)
     }
 
     func data(_ path: String, json: any Encodable) async throws -> Data {
         var request = URLRequest(url: url(path))
         request.httpMethod = "POST"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(AnyEncodable(json))
         let (data, response) = try await session.data(for: request)
@@ -66,19 +61,34 @@ final class APIClient {
         return data
     }
 
-    private func send<T: Decodable>(_ method: String, path: String, body: (any Encodable)?) async throws -> T {
+    private func sendVoid(_ method: String, path: String, body: (any Encodable)?) async throws {
         var request = URLRequest(url: url(path))
         request.httpMethod = method
         request.timeoutInterval = 25
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
         }
         let (data, response) = try await session.data(for: request)
-        try check(response, data: data, allowEmpty: T.self == Empty.self)
+        try check(response, data: data, allowEmpty: true)
         SessionShare.persist()
-        if T.self == Empty.self, data.isEmpty {
-            return Empty() as! T
+    }
+
+    private func send<T: Decodable>(_ method: String, path: String, body: (any Encodable)?) async throws -> T {
+        var request = URLRequest(url: url(path))
+        request.httpMethod = method
+        request.timeoutInterval = 25
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let body {
+            request.httpBody = try encoder.encode(AnyEncodable(body))
+        }
+        let (data, response) = try await session.data(for: request)
+        try check(response, data: data, allowEmpty: false)
+        SessionShare.persist()
+        if data.isEmpty {
+            throw APIError.message("Could not read the server response.")
         }
         do {
             return try decoder.decode(T.self, from: data)
@@ -104,8 +114,6 @@ final class APIClient {
         throw APIError.message(text)
     }
 }
-
-private struct Empty: Decodable {}
 
 private struct AnyEncodable: Encodable {
     let value: any Encodable

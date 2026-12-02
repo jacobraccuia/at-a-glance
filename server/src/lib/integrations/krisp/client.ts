@@ -35,8 +35,9 @@ export async function validateKrispKey(apiKey: string): Promise<{ ok: true; iden
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     return { ok: false, error: body.error ?? `krisp ${res.status}` };
   }
-  const json = (await res.json()) as { email?: string; id?: string; name?: string };
-  return { ok: true, identity: json.email ?? json.name ?? json.id ?? "ok" };
+  const json = (await res.json()) as { email?: string; id?: string | number; name?: string };
+  const identity = json.email ?? json.name ?? (json.id != null ? String(json.id) : "ok");
+  return { ok: true, identity };
 }
 
 export async function listMeetings(

@@ -13,36 +13,40 @@ struct MacBoard: View {
     @State private var recentOpen = false
 
     var body: some View {
-        GeometryReader { geo in
-            let sideBySide = geo.size.width >= 820
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    header
-                    list
-                    capture
-                }
-                .frame(maxWidth: sideBySide && detail != nil ? 480 : .infinity, maxHeight: .infinity)
-                if sideBySide, let task = detail {
-                    Divider()
-                    MacDetail(task: task) { detail = nil }
-                        .environmentObject(model)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if accountOpen {
+                MacAccount(onClose: { accountOpen = false })
+                    .environmentObject(model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GeometryReader { geo in
+                    let sideBySide = geo.size.width >= 820
+                    HStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            header
+                            list
+                            capture
+                        }
+                        .frame(maxWidth: sideBySide && detail != nil ? 480 : .infinity, maxHeight: .infinity)
+                        if sideBySide, let task = detail {
+                            Divider()
+                            MacDetail(task: task) { detail = nil }
+                                .environmentObject(model)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .onAppear { wide = sideBySide }
+                    .onChange(of: sideBySide) { _, on in wide = on }
                 }
             }
-            .onAppear { wide = sideBySide }
-            .onChange(of: sideBySide) { _, on in wide = on }
         }
         .sheet(item: Binding(
-            get: { wide ? nil : detail },
+            get: { accountOpen || wide ? nil : detail },
             set: { detail = $0 }
         )) { task in
             MacDetail(task: task) { detail = nil }
                 .environmentObject(model)
                 .frame(width: 480, height: 640)
-        }
-        .sheet(isPresented: $accountOpen) {
-            MacAccount()
-                .environmentObject(model)
         }
         .sheet(isPresented: $recentOpen) {
             MacRecentSheet()
