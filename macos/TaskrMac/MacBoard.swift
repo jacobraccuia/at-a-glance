@@ -65,7 +65,6 @@ struct MacBoard: View {
                 icon("magnifyingglass", "Search", on: searchOpen || !model.search.isEmpty) { searchOpen.toggle() }
                 icon("slider.horizontal.3", "Filters", on: filtersOpen || filtersOn) { filtersOpen.toggle() }
                 icon("person.circle", "Account") { accountOpen = true }
-                icon("mic.fill", "Talk") { model.talkOpen = true }
             }
             HStack {
                 Menu {
@@ -282,7 +281,7 @@ struct MacBoard: View {
 
     private func taskRow(_ task: MacTask, place: Horizon) -> some View {
         MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed") {
-            Task { await model.toggle(task) }
+            await model.toggle(task)
         } open: {
             detail = task
         }
@@ -306,7 +305,7 @@ struct MacBoard: View {
             zone: model.user?.timezone,
             done: item.status == "completed"
         ) {
-            Task { await model.toggle(item) }
+            await model.toggle(item)
         } open: {
             if let task = item.task { detail = task }
         }
@@ -314,29 +313,46 @@ struct MacBoard: View {
 
     private var capture: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                TextField("Add a task...", text: $draft)
-                    .textFieldStyle(.plain)
-                    .onSubmit { Task { await send() } }
+            HStack(spacing: 10) {
                 Button {
-                    Task { await send() }
+                    model.talkOpen = true
                 } label: {
-                    Image(systemName: "arrow.right")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 28, height: 28)
-                        .background(palette.accent)
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(model.talkOpen ? palette.danger : palette.accent)
                         .foregroundStyle(.white)
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Talk")
+                .accessibilityLabel("Talk")
+
+                HStack(spacing: 8) {
+                    TextField("Add a task...", text: $draft)
+                        .textFieldStyle(.plain)
+                        .onSubmit { Task { await send() } }
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        Image(systemName: "arrow.right")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                            .background(palette.accent)
+                            .foregroundStyle(.white)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(8)
+                .background(palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
             }
-            .padding(8)
-            .background(palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
             if let note = model.note {
                 Text(note).font(.caption).foregroundStyle(palette.muted)
+                    .padding(.leading, 50)
             }
         }
         .padding(12)
@@ -443,8 +459,8 @@ struct MacBoard: View {
             if let dot {
                 Circle().fill(dot).frame(width: 8, height: 8)
             }
+            // Menu already draws one caret — don't add another.
             Text(title).font(.headline).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption.weight(.semibold))
         }
         .foregroundStyle(palette.ink)
     }
@@ -452,9 +468,10 @@ struct MacBoard: View {
     private func icon(_ symbol: String, _ help: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .frame(width: 28, height: 28)
+                .font(.title2.weight(.semibold))
+                .frame(width: 40, height: 40)
                 .foregroundStyle(on ? palette.accent : palette.ink)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -480,41 +497,80 @@ struct MacTaskLine: View {
     let task: MacTask
     let zone: String?
     let done: Bool
-    let toggle: () -> Void
+    let toggle: () async -> Void
     let open: () -> Void
+    @State private var poof = false
+    @State private var fading = false
+    @State private var stamp: String?
+    @State private var fullHeight: CGFloat = 0
 
     var body: some View {
+        row
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { remember(proxy.size.height) }
+                        .onChange(of: proxy.size.height) { _, height in remember(height) }
+                }
+            }
+            .frame(height: fading ? 0 : (fullHeight > 0 ? fullHeight : nil), alignment: .top)
+            .clipped()
+            .padding(.bottom, fading ? -12 : 0)
+            .opacity(fading ? 0 : 1)
+    }
+
+    private var row: some View {
         HStack(alignment: .top, spacing: 10) {
-            Button(action: toggle) {
-                Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(done ? palette.success : palette.muted)
+            Button {
+                Task { await mark() }
+            } label: {
+                Image(systemName: done || poof ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(done || poof ? palette.success : palette.muted)
+                    .frame(width: 28, height: 28)
+                    .scaleEffect(poof ? 1.15 : 1)
             }
             .buttonStyle(.plain)
+            .disabled(stamp != nil)
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(task.title)
                         .font(.body)
-                        .foregroundStyle(palette.ink)
-                        .strikethrough(done)
+                        .foregroundStyle(done || stamp != nil ? palette.ink.opacity(0.82) : palette.ink)
+                        .strikethrough(done || stamp != nil, color: palette.muted.opacity(0.45))
                         .multilineTextAlignment(.leading)
+                    if let stamp {
+                        Text(stamp)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(stamp == "Done" ? palette.success : palette.muted)
+                    }
                     if hasMeta { meta }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
+            .disabled(stamp != nil)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface)
+        .background {
+            ZStack {
+                palette.surface
+                if poof { palette.success.opacity(0.12) }
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(poof ? palette.success.opacity(0.28) : palette.border))
+        .offset(y: poof ? -8 : 0)
+        .animation(.easeOut(duration: 0.55), value: poof)
+        .overlay { if poof { MacSparkleBurst(moving: !fading).allowsHitTesting(false) } }
     }
 
     private var hasMeta: Bool {
         task.bucket != nil || task.importance == "high" || task.effort != nil || task.estimateMinutes != nil
             || task.attentionDate != nil || task.hardDeadline != nil
             || !(task.waitingOn ?? "").isEmpty || !(task.notes ?? "").isEmpty
+            || (done && ISO.doneIn(from: task.createdAt, to: task.completedAt) != nil)
     }
 
     private var meta: some View {
@@ -558,6 +614,61 @@ struct MacTaskLine: View {
             .padding(.vertical, 2)
             .background(chip?.fill ?? palette.border.opacity(0.45))
             .clipShape(Capsule())
+    }
+
+    private func mark() async {
+        guard stamp == nil else { return }
+        if done {
+            await toggle()
+            return
+        }
+        // Animate first — reload removes this row, so wait until fade finishes.
+        stamp = "Done"
+        poof = true
+        try? await Task.sleep(nanoseconds: 420_000_000)
+        withAnimation(.easeOut(duration: 0.32)) { fading = true }
+        try? await Task.sleep(nanoseconds: 360_000_000)
+        await toggle()
+    }
+
+    private func remember(_ height: CGFloat) {
+        guard !fading, height > 1 else { return }
+        fullHeight = height
+    }
+}
+
+private struct MacSparkleBurst: View {
+    var moving: Bool
+    @Environment(\.macColors) private var palette
+    @State private var fly = false
+    @State private var twinkle = false
+    private let spots: [(CGFloat, CGFloat)] = [(-28, -24), (22, -30), (36, -8), (-8, -36), (30, 8), (-34, 4), (8, -16), (18, -40)]
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(spots.enumerated()), id: \.offset) { index, spot in
+                Image(systemName: "sparkle")
+                    .font(.caption)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(palette.success.opacity(spot.0 > 0 ? 1 : 0.72))
+                    .scaleEffect(fly ? (twinkle && index.isMultiple(of: 2) ? 0.65 : 1) : 0.15)
+                    .opacity(fly ? (twinkle && !index.isMultiple(of: 2) ? 0.3 : 1) : 0)
+                    .offset(x: fly ? spot.0 : spot.0 * 0.12, y: fly ? spot.1 : spot.1 * 0.12)
+                    .animation(moving ? .easeInOut(duration: 0.42).repeatForever(autoreverses: true) : nil, value: twinkle)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.leading, 18)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.4)) { fly = true }
+            twinkle = true
+        }
+        .onChange(of: moving) { _, moving in
+            guard !moving else { return }
+            var stop = Transaction()
+            stop.disablesAnimations = true
+            withTransaction(stop) { twinkle = false }
+        }
     }
 }
 
