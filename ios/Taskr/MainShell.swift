@@ -144,6 +144,43 @@ struct MainShell: View {
     }
 }
 
+private struct CapturedTask: Decodable {
+    let id: String
+    let title: String
+    let notes: String?
+    let status: TaskStatus
+    let bucketId: String?
+    let attentionDate: String?
+    let hardDeadline: String?
+    let estimateMinutes: Int?
+    let importance: Importance?
+    let effort: Effort?
+    let waitingOn: String?
+    let createdAt: String?
+    let horizon: String?
+
+    var task: TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: notes,
+            status: status,
+            bucketId: bucketId,
+            bucket: nil,
+            attentionDate: attentionDate,
+            hardDeadline: hardDeadline,
+            estimateMinutes: estimateMinutes,
+            importance: importance ?? .medium,
+            effort: effort,
+            waitingOn: waitingOn,
+            recurrenceRuleId: nil,
+            snoozedUntil: nil,
+            completedAt: nil,
+            createdAt: createdAt
+        )
+    }
+}
+
 private struct CaptureBar: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.palette) private var palette
@@ -182,13 +219,15 @@ private struct CaptureBar: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draft = ""
+        let ids = model.stageAdds(text)
         struct Body: Encodable { let text: String; let addToToday: Bool }
-        struct Captured: Decodable { let horizon: String? }
         do {
-            let created: [Captured] = try await model.api.post("tasks/quick-capture", body: Body(text: text, addToToday: true))
+            let created: [CapturedTask] = try await model.api.post("tasks/quick-capture", body: Body(text: text, addToToday: true))
+            model.commitAdds(ids, server: created.map(\.task))
             note = savedNote(created.map { $0.horizon ?? "later" })
             NotificationCenter.default.post(name: .taskrTasksChanged, object: nil)
         } catch {
+            model.dropAdds(ids)
             draft = text
         }
     }

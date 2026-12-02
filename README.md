@@ -97,7 +97,7 @@ open ios/Taskr.xcodeproj
 4. First launch on the phone: **Settings → General → VPN & Device Management** → trust your developer certificate.
 5. Allow the microphone and speech recognition prompts. Talk needs both.
 6. Allow notifications if you want the morning nudge. Account sets the time. It stays quiet when Today is empty, or when the app is already open.
-7. Add the **Today** widget from the home screen or the lock screen. It shows how many are left and the easiest one. It updates when you open the app, and on its own about every half hour.
+7. Add the **Today** widget from the home screen or the lock screen. It shows how many are left and the easiest one. It updates when you open the app, and asks iOS for a fresh pull about every 30 seconds. iOS may wait longer if the phone has been idle.
 8. Start a task from its details, or tap **Start that one** on the morning note. That task stays on the Lock Screen until you tap Done or Stop. It does not stay up all day, and it does not start by itself in the morning.
 
 A free Apple ID certificate lasts about 7 days. Run from Xcode again when the phone says the app is no longer trusted. The bundle id is `app.taskr.ios`. Display name is **Taskr**.

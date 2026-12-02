@@ -24,7 +24,17 @@ struct TaskBoardView: View {
     @State private var recentOpen = false
     @AppStorage("taskr.doneOpen") private var doneOpen = true
 
-    private var tasks: [TaskItem] { shown.tasks }
+    private var tasks: [TaskItem] {
+        let loaded = shown.tasks
+        let ids = Set(loaded.map(\.id) + shown.tomorrowTasks.map(\.id))
+        let locals = model.localAdds.compactMap { add -> TaskItem? in
+            if let sid = add.serverId, ids.contains(sid) { return nil }
+            if !search.isEmpty, !add.task.title.localizedCaseInsensitiveContains(search) { return nil }
+            if view == .today, add.serverId != nil, place(of: add.task) != .today { return nil }
+            return add.task
+        }
+        return locals + loaded
+    }
     private var occurrences: [TaskOccurrence] { shown.occurrences }
     private var tomorrowTasks: [TaskItem] { shown.tomorrowTasks }
     private var tomorrowOccurrences: [TaskOccurrence] { shown.tomorrowOccurrences }
@@ -57,7 +67,14 @@ struct TaskBoardView: View {
         }
     }
     private var tomorrowPending: [TaskItem] {
-        tomorrowTasks.filter { $0.status == .active && inSpot($0.bucketId) }
+        let ids = Set(tomorrowTasks.map(\.id))
+        let locals = model.localAdds.compactMap { add -> TaskItem? in
+            guard add.serverId != nil, place(of: add.task) == .tomorrow else { return nil }
+            if let sid = add.serverId, ids.contains(sid) { return nil }
+            guard inSpot(add.task.bucketId) else { return nil }
+            return add.task
+        }
+        return locals + tomorrowTasks.filter { $0.status == .active && inSpot($0.bucketId) }
     }
     private var tomorrowPendingOccurrences: [TaskOccurrence] {
         tomorrowOccurrences.filter { $0.status == .pending && inSpot($0.task?.bucketId) }
@@ -181,12 +198,12 @@ struct TaskBoardView: View {
                                     .foregroundStyle(palette.muted)
                             }
                             ForEach(stack.tasks) { task in
-                                TaskRowView(task: task, place: stack.horizon, onChange: { await reload() }, onOpen: { detail = task })
+                                TaskRowView(task: task, place: stack.horizon, onChange: { await reload() }, onOpen: { show(task) })
                             }
                         }
                     } else {
                     ForEach(pending) { task in
-                        TaskRowView(task: task, place: view == .all ? .today : view, onChange: { await reload() }, onOpen: { detail = task })
+                        TaskRowView(task: task, place: view == .all ? .today : view, onChange: { await reload() }, onOpen: { show(task) })
                     }
                     ForEach(pendingOccurrences) { item in
                         OccurrenceRowView(occurrence: item, onChange: { await reload() })
@@ -199,7 +216,7 @@ struct TaskBoardView: View {
                             .font(.headline)
                             .padding(.top, 16)
                         ForEach(tomorrowPending) { task in
-                            TaskRowView(task: task, place: .tomorrow, onChange: { await reload() }, onOpen: { detail = task })
+                            TaskRowView(task: task, place: .tomorrow, onChange: { await reload() }, onOpen: { show(task) })
                         }
                         ForEach(tomorrowPendingOccurrences) { item in
                             OccurrenceRowView(occurrence: item, onChange: { await reload() })
@@ -464,6 +481,7 @@ struct TaskBoardView: View {
             }
             guard fetchGen[key] == gen else { return }
             store[key] = snap
+            model.sweepAdds(Set(snap.tasks.map(\.id) + snap.tomorrowTasks.map(\.id) + snap.finished.map(\.id)))
             let visible = target == view && targetSearch == search && targetStatus == statusFilter
             if visible {
                 buckets = nextBuckets
@@ -492,6 +510,11 @@ struct TaskBoardView: View {
             guard fetchGen[key] == gen, target == view else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    private func show(_ task: TaskItem) {
+        guard !task.id.hasPrefix("local-") else { return }
+        detail = task
     }
 
     private func openPending() async {

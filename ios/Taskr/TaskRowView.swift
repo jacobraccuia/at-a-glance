@@ -246,6 +246,7 @@ struct TaskRowView: View {
     }
 
     private func toggle() async {
+        guard !task.id.hasPrefix("local-") else { return }
         if task.status == .completed {
             try? await model.api.postVoid("tasks/\(task.id)/undo")
             await onChange()
@@ -258,6 +259,7 @@ struct TaskRowView: View {
     }
 
     private func archive() async {
+        guard !task.id.hasPrefix("local-") else { return }
         await settle("Archived") {
             do {
                 try await model.api.postVoid("tasks/\(task.id)/archive")
@@ -268,6 +270,7 @@ struct TaskRowView: View {
     }
 
     private func delete() async {
+        guard !task.id.hasPrefix("local-") else { return }
         await settle("Deleted") {
             do {
                 try await model.api.postVoid("tasks/\(task.id)/drop")
@@ -278,6 +281,7 @@ struct TaskRowView: View {
     }
 
     private func move(_ horizon: String, back: String, name: String) async {
+        guard !task.id.hasPrefix("local-") else { return }
         struct Body: Encodable { let horizon: String }
         do {
             try await model.api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon))

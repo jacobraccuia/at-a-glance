@@ -6,6 +6,7 @@ struct IntegrationConnection: Decodable, Identifiable {
     let mode: String
     let paused: Bool
     let health: String
+    let lastEventAt: String?
     let processingEnabled: Bool
     let hasApiKey: Bool
     let webhookUrl: String?
@@ -184,14 +185,17 @@ struct MeetingsView: View {
 
     private func statusLine(for connection: IntegrationConnection) -> String {
         if connection.paused { return "Paused. Nothing new will draft until you resume." }
+        if connection.health == "credential_failed" { return "Krisp rejected the key. Paste a new read-only key." }
         if !connection.hasApiKey { return "Connected. Add your Krisp API key next." }
         if !connection.processingEnabled || connection.mode == "off" {
             return "Ready. Start drafting when you want Taskr to read meetings."
         }
-        if connection.mode == "live" {
-            return "Live. Approved follow-ups can become tasks."
+        guard let raw = connection.lastEventAt, let date = ISO8601.date(raw) else {
+            return "Key saved. No meeting from Krisp yet."
         }
-        return "Drafting on · review only · no tasks created yet"
+        let when = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
+        if connection.mode == "live" { return "Last Krisp meeting, \(when)." }
+        return "Last Krisp meeting, \(when). Nothing becomes a task until you approve it."
     }
 
     private func load() async {

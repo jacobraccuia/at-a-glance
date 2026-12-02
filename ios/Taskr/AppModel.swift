@@ -56,6 +56,8 @@ final class AppModel: ObservableObject {
     /// Set by a widget tap or the morning note. The shell consumes it.
     @Published var link: AppLink?
     @Published var pendingTaskId: String?
+    /// Typed tasks shown before the server answers. Cleared once a list contains the real id.
+    @Published var localAdds: [LocalAdd] = []
     private var applyingBoard = false
     private var boardPush: Task<Void, Never>?
 
@@ -178,6 +180,92 @@ final class AppModel: ObservableObject {
         user = saved
     }
 
+    /// One row per line, on screen now. Today until the server says otherwise.
+    func stageAdds(_ text: String) -> [String] {
+        let lines = text
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let titles = lines.isEmpty ? [text] : lines
+        let now = ISO8601.string(Date())
+        var ids: [String] = []
+        var made: [LocalAdd] = []
+        for title in titles {
+            let id = "local-\(UUID().uuidString)"
+            ids.append(id)
+            made.append(LocalAdd(id: id, serverId: nil, task: TaskItem(
+                id: id,
+                title: title,
+                notes: nil,
+                status: .active,
+                bucketId: nil,
+                bucket: nil,
+                attentionDate: now,
+                hardDeadline: nil,
+                estimateMinutes: nil,
+                importance: .medium,
+                effort: nil,
+                waitingOn: nil,
+                recurrenceRuleId: nil,
+                snoozedUntil: nil,
+                completedAt: nil,
+                createdAt: now
+            )))
+        }
+        localAdds.insert(contentsOf: made, at: 0)
+        return ids
+    }
+
+    /// Keep the same row, then let the next list drop it once the real id is present.
+    func commitAdds(_ ids: [String], server: [TaskItem]) {
+        if ids.count == server.count {
+            for (id, item) in zip(ids, server) {
+                guard let index = localAdds.firstIndex(where: { $0.id == id }) else { continue }
+                localAdds[index].task = copyTask(item, id: id)
+                localAdds[index].serverId = item.id
+            }
+            return
+        }
+        localAdds.removeAll { ids.contains($0.id) }
+        for item in server.reversed() {
+            let id = "local-\(UUID().uuidString)"
+            localAdds.insert(LocalAdd(id: id, serverId: item.id, task: copyTask(item, id: id)), at: 0)
+        }
+    }
+
+    func dropAdds(_ ids: [String]) {
+        localAdds.removeAll { ids.contains($0.id) }
+    }
+
+    func sweepAdds(_ seen: Set<String>) {
+        guard !seen.isEmpty else { return }
+        localAdds.removeAll { add in
+            if let sid = add.serverId, seen.contains(sid) { return true }
+            return seen.contains(add.id)
+        }
+    }
+
+    private func copyTask(_ item: TaskItem, id: String) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: item.title,
+            notes: item.notes,
+            status: item.status,
+            bucketId: item.bucketId,
+            bucket: item.bucket,
+            attentionDate: item.attentionDate,
+            hardDeadline: item.hardDeadline,
+            estimateMinutes: item.estimateMinutes,
+            importance: item.importance,
+            effort: item.effort,
+            waitingOn: item.waitingOn,
+            recurrenceRuleId: item.recurrenceRuleId,
+            snoozedUntil: item.snoozedUntil,
+            completedAt: item.completedAt,
+            createdAt: item.createdAt
+        )
+    }
+
     func logout() async {
         try? await api.discard("auth/logout")
         HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
@@ -209,6 +297,12 @@ final class AppModel: ObservableObject {
         ui.getRed(&r, green: &g, blue: &b, alpha: nil)
         return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
     }
+}
+
+struct LocalAdd: Identifiable {
+    let id: String
+    var serverId: String?
+    var task: TaskItem
 }
 
 enum TalkKind {

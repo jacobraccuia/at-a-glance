@@ -141,6 +141,8 @@ final class MacModel: ObservableObject {
     @Published var error: String?
     @Published var note: String?
     @Published var talkOpen = false
+    /// Typed tasks shown before the server answers.
+    @Published var localAdds: [MacLocalAdd] = []
 
     func restore() async {
         hideWork = UserDefaults.standard.bool(forKey: "taskr.hideWork")
@@ -327,6 +329,11 @@ final class MacModel: ObservableObject {
                 }
             }
             finished = statusFilter == "completed" ? [] : ((try? await api.get("tasks?status=completed")) ?? [])
+            let seen = Set(tasks.map(\.id) + tomorrowTasks.map(\.id) + finished.map(\.id))
+            localAdds.removeAll { add in
+                if let sid = add.serverId, seen.contains(sid) { return true }
+                return false
+            }
             error = nil
             await refreshGlance()
         } catch {
@@ -335,6 +342,7 @@ final class MacModel: ObservableObject {
     }
 
     func move(_ task: MacTask, horizon: String, label: String) async {
+        guard !task.id.hasPrefix("local-") else { return }
         struct Body: Encodable { let horizon: String }
         do {
             try await api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon))
@@ -347,6 +355,7 @@ final class MacModel: ObservableObject {
     }
 
     func archive(_ task: MacTask) async {
+        guard !task.id.hasPrefix("local-") else { return }
         do {
             try await api.postVoid("tasks/\(task.id)/archive")
             MacRecent.add(taskId: task.id, title: task.title, action: "Archived", horizon: nil, reopen: true)
@@ -357,6 +366,7 @@ final class MacModel: ObservableObject {
     }
 
     func drop(_ task: MacTask) async {
+        guard !task.id.hasPrefix("local-") else { return }
         do {
             try await api.postVoid("tasks/\(task.id)/drop")
             MacRecent.add(taskId: task.id, title: task.title, action: "Deleted", horizon: nil, reopen: true)
@@ -391,6 +401,7 @@ final class MacModel: ObservableObject {
     }
 
     func toggle(_ task: MacTask) async {
+        guard !task.id.hasPrefix("local-") else { return }
         let path = task.status == "completed" ? "tasks/\(task.id)/undo" : "tasks/\(task.id)/complete"
         await post(path)
     }
@@ -403,15 +414,77 @@ final class MacModel: ObservableObject {
     func capture(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let ids = stageAdds(trimmed)
         struct Body: Encodable { let text: String; let addToToday: Bool }
-        struct Captured: Decodable { let horizon: String? }
         do {
-            let created: [Captured] = try await api.post("tasks/quick-capture", body: Body(text: trimmed, addToToday: true))
+            let created: [MacCaptured] = try await api.post("tasks/quick-capture", body: Body(text: trimmed, addToToday: true))
+            commitAdds(ids, server: created)
             note = savedNote(created.map { $0.horizon ?? "later" })
+            error = nil
             await reload()
         } catch {
+            dropAdds(ids)
             self.error = error.localizedDescription
         }
+    }
+
+    private func stageAdds(_ text: String) -> [String] {
+        let lines = text
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let titles = lines.isEmpty ? [text] : lines
+        let now = ISO.string(Date())
+        var ids: [String] = []
+        var made: [MacLocalAdd] = []
+        for title in titles {
+            let id = "local-\(UUID().uuidString)"
+            ids.append(id)
+            var task = MacTask(id: id, title: title, status: "active")
+            task.attentionDate = now
+            task.createdAt = now
+            task.importance = "medium"
+            made.append(MacLocalAdd(id: id, serverId: nil, task: task))
+        }
+        localAdds.insert(contentsOf: made, at: 0)
+        return ids
+    }
+
+    private func commitAdds(_ ids: [String], server: [MacCaptured]) {
+        let tasks = server.map(\.task)
+        if ids.count == tasks.count {
+            for (id, item) in zip(ids, tasks) {
+                guard let index = localAdds.firstIndex(where: { $0.id == id }) else { continue }
+                localAdds[index].task = painted(item, id: id)
+                localAdds[index].serverId = item.id
+            }
+            return
+        }
+        localAdds.removeAll { ids.contains($0.id) }
+        for item in tasks.reversed() {
+            let id = "local-\(UUID().uuidString)"
+            localAdds.insert(MacLocalAdd(id: id, serverId: item.id, task: painted(item, id: id)), at: 0)
+        }
+    }
+
+    private func dropAdds(_ ids: [String]) {
+        localAdds.removeAll { ids.contains($0.id) }
+    }
+
+    private func painted(_ item: MacTask, id: String) -> MacTask {
+        var copy = MacTask(id: id, title: item.title, status: item.status)
+        copy.notes = item.notes
+        copy.bucketId = item.bucketId
+        copy.bucket = item.bucket
+        copy.attentionDate = item.attentionDate
+        copy.hardDeadline = item.hardDeadline
+        copy.estimateMinutes = item.estimateMinutes
+        copy.importance = item.importance
+        copy.effort = item.effort
+        copy.waitingOn = item.waitingOn
+        copy.completedAt = item.completedAt
+        copy.createdAt = item.createdAt
+        return copy
     }
 
     func stacks() -> [(Horizon, [MacTask])] {
@@ -481,6 +554,44 @@ enum ISO {
         if hours < 24 { return hours == 1 ? "Done in 1 hour" : "Done in \(hours) hours" }
         let days = hours / 24
         return days == 1 ? "Done in 1 day" : "Done in \(days) days"
+    }
+}
+
+struct MacLocalAdd: Identifiable {
+    let id: String
+    var serverId: String?
+    var task: MacTask
+}
+
+struct MacCaptured: Decodable {
+    let id: String
+    let title: String
+    let notes: String?
+    let status: String
+    let bucketId: String?
+    let attentionDate: String?
+    let hardDeadline: String?
+    let estimateMinutes: Int?
+    let importance: String?
+    let effort: String?
+    let waitingOn: String?
+    let completedAt: String?
+    let createdAt: String?
+    let horizon: String?
+
+    var task: MacTask {
+        var row = MacTask(id: id, title: title, status: status)
+        row.notes = notes
+        row.bucketId = bucketId
+        row.attentionDate = attentionDate
+        row.hardDeadline = hardDeadline
+        row.estimateMinutes = estimateMinutes
+        row.importance = importance
+        row.effort = effort
+        row.waitingOn = waitingOn
+        row.completedAt = completedAt
+        row.createdAt = createdAt
+        return row
     }
 }
 

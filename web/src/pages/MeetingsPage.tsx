@@ -43,12 +43,17 @@ interface Notice {
 
 function statusLine(krisp: Connection): string {
   if (krisp.paused) return "Paused. Nothing new will draft until you resume.";
+  if (krisp.health === "credential_failed") return "Krisp rejected the key. Paste a new read-only key.";
   if (!krisp.hasApiKey) return "Connected. Add your Krisp API key next.";
   if (!krisp.processingEnabled || krisp.mode === "off") {
     return "Ready. Start drafting when you want Taskr to read meetings.";
   }
-  if (krisp.mode === "live") return "Live. Approved follow-ups can become tasks.";
-  return "Drafting on · review only · no tasks created yet";
+  if (!krisp.lastEventAt) return "Key saved. No meeting from Krisp yet.";
+  const then = new Date(krisp.lastEventAt).getTime();
+  const sec = Number.isFinite(then) ? Math.max(0, Math.round((Date.now() - then) / 1000)) : 0;
+  const when = sec < 60 ? "just now" : sec < 3600 ? `${Math.round(sec / 60)} min ago` : sec < 86400 ? `${Math.round(sec / 3600)} hr ago` : `${Math.round(sec / 86400)} d ago`;
+  if (krisp.mode === "live") return `Last Krisp meeting, ${when}.`;
+  return `Last Krisp meeting, ${when}. Nothing becomes a task until you approve it.`;
 }
 
 export function MeetingsPage() {

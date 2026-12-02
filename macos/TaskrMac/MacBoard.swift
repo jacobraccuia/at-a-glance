@@ -287,6 +287,7 @@ struct MacBoard: View {
         MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed") {
             await model.toggle(task)
         } open: {
+            guard !task.id.hasPrefix("local-") else { return }
             detail = task
         }
         .contextMenu {
@@ -390,7 +391,15 @@ struct MacBoard: View {
     }
 
     private var pending: [MacTask] {
-        let open = model.statusFilter == "completed" ? model.tasks : model.tasks.filter { $0.status != "completed" }
+        let loaded = model.tasks
+        let ids = Set(loaded.map(\.id) + model.tomorrowTasks.map(\.id))
+        let locals = model.localAdds.compactMap { add -> MacTask? in
+            if let sid = add.serverId, ids.contains(sid) { return nil }
+            if !model.search.isEmpty, !add.task.title.localizedCaseInsensitiveContains(model.search) { return nil }
+            if model.list == .today, add.serverId != nil, place(of: add.task) != .today { return nil }
+            return add.task
+        }
+        let open = model.statusFilter == "completed" ? loaded : (locals + loaded).filter { $0.status != "completed" }
         let listed = model.list == .today ? open.filter { $0.status == "active" } : open
         return listed.filter { inSpot($0.bucketId) }
     }
@@ -402,7 +411,14 @@ struct MacBoard: View {
     }
 
     private var tomorrowPending: [MacTask] {
-        model.tomorrowTasks.filter { $0.status == "active" && inSpot($0.bucketId) }
+        let ids = Set(model.tomorrowTasks.map(\.id))
+        let locals = model.localAdds.compactMap { add -> MacTask? in
+            guard add.serverId != nil, place(of: add.task) == .tomorrow else { return nil }
+            if let sid = add.serverId, ids.contains(sid) { return nil }
+            guard inSpot(add.task.bucketId) else { return nil }
+            return add.task
+        }
+        return locals + model.tomorrowTasks.filter { $0.status == "active" && inSpot($0.bucketId) }
     }
 
     private var tomorrowOccurrences: [MacOccurrence] {

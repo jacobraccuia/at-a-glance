@@ -28,7 +28,8 @@ struct TodayProvider: TimelineProvider {
         Task {
             let glance = await TodayGlance.current()
             let entry = TodayEntry(date: Date(), glance: glance)
-            let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
+            // Home and lock screen share this timeline. Short ask so a complete on another device shows up soon. iOS may stretch it when the phone is idle.
+            let next = Date().addingTimeInterval(30)
             completion(Timeline(entries: [entry], policy: .after(next)))
         }
     }
