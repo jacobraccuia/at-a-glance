@@ -8,16 +8,18 @@ import { TaskEditPanel } from "./TaskEditPanel";
 import { CheckIcon, SnoozeIcon, ArchiveIcon, DropIcon } from "./icons";
 import { pushRecent } from "../recent";
 
-type Place = "today" | "tomorrow" | "nextWeek" | "later";
+type Place = "past" | "today" | "tomorrow" | "nextWeek" | "later";
 
 const PLACE_LABEL: Record<Place, string> = {
+  past: "Past",
   today: "Today",
   tomorrow: "Tomorrow",
   nextWeek: "Upcoming",
   later: "Later",
 };
 
-function nextPlaces(place: Place): Place[] {
+function nextPlaces(place: Place): Array<"today" | "tomorrow" | "nextWeek" | "later"> {
+  if (place === "past") return ["today", "tomorrow", "later"];
   if (place === "today") return ["tomorrow", "nextWeek", "later"];
   if (place === "tomorrow") return ["nextWeek", "later"];
   if (place === "nextWeek") return ["later"];
@@ -76,18 +78,20 @@ export function TaskRow({
   }
 
   const ahead = nextPlaces(place);
-  function go(target: Place) {
+  function go(target: "today" | "tomorrow" | "nextWeek" | "later") {
     act(PLACE_LABEL[target], () => {
-      pushRecent({
-        taskId: task.id,
-        title: task.title,
-        action: `Moved to ${PLACE_LABEL[target]}`,
-        undo: { kind: "horizon", horizon: place },
-      });
+      if (place !== "past") {
+        pushRecent({
+          taskId: task.id,
+          title: task.title,
+          action: `Moved to ${PLACE_LABEL[target]}`,
+          undo: { kind: "horizon", horizon: place },
+        });
+      }
       onMove(target);
     });
   }
-  function placeAt(stageName: string): Place | undefined {
+  function placeAt(stageName: string): "today" | "tomorrow" | "nextWeek" | "later" | undefined {
     if (ahead.length >= 3) {
       if (stageName === "right-far") return ahead[2];
       if (stageName === "right-mid") return ahead[1];

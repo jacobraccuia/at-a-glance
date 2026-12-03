@@ -33,7 +33,7 @@ enum TaskrCalendar {
         let calendarNow = Calendar.current
         let start = calendarNow.date(byAdding: .year, value: -1, to: Date()) ?? Date()
         let end = calendarNow.date(byAdding: .year, value: 1, to: Date()) ?? Date()
-        let wanted = DueAlerts.moments(tasks, accountTimeZone: accountTimeZone).filter { $0.due >= start && $0.due <= end }
+        let wanted = DueAlerts.calendarMoments(tasks, accountTimeZone: accountTimeZone).filter { $0.due >= start && $0.due <= end }
         let wantedIds = Set(wanted.map(\.id))
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
         var existing: [String: EKEvent] = [:]

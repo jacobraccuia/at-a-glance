@@ -28,6 +28,7 @@ struct TaskRowView: View {
         case .today: return [("Tomorrow", "tomorrow"), ("Upcoming", "nextWeek"), ("Later", "later")]
         case .tomorrow: return [("Upcoming", "nextWeek"), ("Later", "later")]
         case .nextWeek: return [("Later", "later")]
+        case .past: return [("Today", "today"), ("Tomorrow", "tomorrow"), ("Later", "later")]
         case .later, .all: return []
         }
     }
@@ -163,40 +164,64 @@ struct TaskRowView: View {
         .padding(10)
         .background { DoneWash(on: poof) }
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .leading) {
+            if isOverdue {
+                Capsule()
+                    .fill(Color(red: 0.73, green: 0.38, blue: 0.36))
+                    .frame(width: 4)
+                    .padding(.vertical, 10)
+                    .padding(.leading, 3)
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(poof ? palette.success.opacity(0.28) : palette.border))
         .offset(y: poof ? -8 : 0)
         .animation(.easeOut(duration: 0.55), value: poof)
         .overlay { if poof { SparkleBurst(moving: !fading).allowsHitTesting(false) } }
     }
 
+    private var isOverdue: Bool {
+        DueMark.task(task, zone: model.user?.timezone)
+    }
+
     private var hasMeta: Bool {
-        if task.importance == .high || task.effort != nil || task.hardDeadline != nil || task.attentionDate != nil || task.estimateMinutes != nil {
+        if isOverdue || task.recurrenceRule != nil { return true }
+        if task.importance == .high || task.effort != nil || task.estimateMinutes != nil || whenLabel != nil {
             return true
         }
         if let wait = task.waitingOn, !wait.isEmpty { return true }
         if let notes = task.notes, !notes.isEmpty { return true }
         if let name = task.bucket?.name, !name.isEmpty { return true }
         if task.status == .completed, ISO8601.doneIn(from: task.createdAt, to: task.completedAt) != nil { return true }
-        if let attention = task.attentionDate, ISO8601.date(attention) != nil { return true }
         return false
+    }
+
+    /// The second the task was added, saved as When so it lands on Today. Not a time the person chose.
+    private var madeStamp: Bool {
+        guard let attention = task.attentionDate.flatMap(ISO8601.date),
+              let created = task.createdAt.flatMap(ISO8601.date) else { return false }
+        return abs(attention.timeIntervalSince(created)) < 15
     }
 
     /// The day it was placed on. A hard deadline with no day says Due.
     private var whenLabel: String? {
-        let scheduled = task.attentionDate.flatMap(ISO8601.date)
-        let deadline = task.hardDeadline.flatMap(ISO8601.date)
-        guard let date = scheduled ?? deadline else { return nil }
-        let time = DayStamp.isDateOnly(date, accountTimeZone: model.user?.timezone) ? nil : date
-        let label = DayStamp.shortDay(date, time: time)
-        return scheduled == nil ? "Due \(label)" : label
+        let zone = model.user?.timezone
+        if let scheduled = task.attentionDate.flatMap(ISO8601.date), !madeStamp {
+            let time = DayStamp.isDateOnly(scheduled, accountTimeZone: zone) ? nil : scheduled
+            return DayStamp.shortDay(scheduled, time: time)
+        }
+        guard let deadline = task.hardDeadline.flatMap(ISO8601.date) else { return nil }
+        let time = DayStamp.isDateOnly(deadline, accountTimeZone: zone) ? nil : deadline
+        return "Due \(DayStamp.shortDay(deadline, time: time))"
     }
 
     private var meta: some View {
         HStack(spacing: 6) {
             if task.importance == .high { pill("Important") }
                 if let effort = task.effort { pill("\(effort.label) effort") }
-                if let label = whenLabel {
-                    pill(label)
+                if isOverdue { latePill("Overdue") }
+                if let label = whenLabel { pill(label) }
+                if let rule = task.recurrenceRule {
+                    pill(RepeatPhrase.line(rule))
                 }
                 if let wait = task.waitingOn, !wait.isEmpty { pill("Waiting: \(wait)") }
                 if let minutes = task.estimateMinutes { pill("~\(minutes)m") }
@@ -209,6 +234,17 @@ struct TaskRowView: View {
                 if let notes = task.notes, !notes.isEmpty { pill("Has notes") }
         }
         .font(.caption2)
+    }
+
+    private var late: Color { Color(red: 0.73, green: 0.38, blue: 0.36) }
+
+    private func latePill(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(late)
+            .clipShape(Capsule())
     }
 
     private func pill(_ text: String) -> some View {
@@ -282,9 +318,9 @@ struct TaskRowView: View {
 
     private func move(_ horizon: String, back: String, name: String) async {
         guard !task.id.hasPrefix("local-") else { return }
-        struct Body: Encodable { let horizon: String }
+        struct Body: Encodable { let horizon: String; let tz: String }
         do {
-            try await model.api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon))
+            try await model.api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon, tz: TimeZone.current.identifier))
             let previous = ["today", "tomorrow", "nextWeek", "later"].contains(back) ? back : nil
             RecentMoves.add(taskId: task.id, title: task.title, action: "Moved to \(name)", horizon: previous, reopen: false)
             await TaskActivity.stop(taskId: task.id)
@@ -404,7 +440,24 @@ struct OccurrenceRowView: View {
             }
             VStack(alignment: .leading) {
                 Text(occurrence.task?.title ?? "Recurring")
-                Text(occurrence.status == .completed ? (ISO8601.doneIn(from: occurrence.createdAt, to: occurrence.completedAt) ?? "Recurring") : "Recurring")
+                if isOverdue {
+                    Text("Overdue")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 0.73, green: 0.38, blue: 0.36))
+                        .clipShape(Capsule())
+                }
+                if let dueLabel {
+                    Text(dueLabel)
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(palette.accentSoft)
+                        .clipShape(Capsule())
+                }
+                Text(occurrenceCaption)
                     .font(.caption2)
                     .foregroundStyle(palette.muted)
             }
@@ -413,9 +466,36 @@ struct OccurrenceRowView: View {
         .padding(10)
         .background { DoneWash(on: poof) }
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .leading) {
+            if isOverdue {
+                Capsule()
+                    .fill(Color(red: 0.73, green: 0.38, blue: 0.36))
+                    .frame(width: 4)
+                    .padding(.vertical, 10)
+                    .padding(.leading, 3)
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(poof ? palette.success.opacity(0.28) : palette.border))
         .overlay { if poof { SparkleBurst(moving: !fading).allowsHitTesting(false) } }
         .modifier(CollapseIfFading(fading: fading))
+    }
+
+    private var isOverdue: Bool {
+        DueMark.occurrence(occurrence, zone: model.user?.timezone)
+    }
+
+    private var dueLabel: String? {
+        guard let task = occurrence.task, let when = task.attentionDate.flatMap(ISO8601.date) else { return nil }
+        guard let due = DueMark.combine(day: occurrence.occurrenceDate, time: when) else { return nil }
+        return DayStamp.shortDay(due, time: due)
+    }
+
+    private var occurrenceCaption: String {
+        if occurrence.status == .completed {
+            return ISO8601.doneIn(from: occurrence.createdAt, to: occurrence.completedAt) ?? "Recurring"
+        }
+        if let rule = occurrence.task?.recurrenceRule { return RepeatPhrase.line(rule) }
+        return "Recurring"
     }
 
     private func toggle() async {
@@ -514,4 +594,162 @@ struct SparkleBurst: View {
             withTransaction(stop) { twinkle = false }
         }
     }
+}
+
+enum DueMark {
+    static func task(_ task: TaskItem, zone: String?) -> Bool {
+        guard task.status != .completed else { return false }
+        guard let when = task.attentionDate.flatMap(ISO8601.date) else { return false }
+        guard !DayStamp.isDateOnly(when, accountTimeZone: zone) else { return false }
+        if let rule = task.recurrenceRule {
+            guard RepeatPhrase.hits(rule, on: Date()) else { return false }
+            guard let due = combine(day: dayString(Date()), time: when) else { return false }
+            return due < Date()
+        }
+        if task.recurrenceRuleId != nil { return false }
+        return when < Date()
+    }
+
+    static func occurrence(_ item: TaskOccurrence, zone: String?) -> Bool {
+        guard item.status != .completed, let task = item.task else { return false }
+        guard let when = task.attentionDate.flatMap(ISO8601.date) else { return false }
+        guard !DayStamp.isDateOnly(when, accountTimeZone: zone) else { return false }
+        guard let due = combine(day: item.occurrenceDate, time: when) else { return false }
+        return due < Date()
+    }
+
+    static func combine(day: String, time: Date) -> Date? {
+        let parts = day.prefix(10).split(separator: "-")
+        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let date = Int(parts[2]) else { return nil }
+        let clock = Calendar.current.dateComponents([.hour, .minute], from: time)
+        return Calendar.current.date(from: DateComponents(year: year, month: month, day: date, hour: clock.hour, minute: clock.minute))
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar.current
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+}
+
+enum RepeatPhrase {
+    static let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+    static func iso(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar.current
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    static func day(_ raw: String) -> Date? {
+        date(String(raw.prefix(10)))
+    }
+
+    static func nextDate(_ rule: RecurrenceRule, from today: Date) -> Date? {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: today)
+        for offset in 0..<120 {
+            guard let day = cal.date(byAdding: .day, value: offset, to: start) else { return nil }
+            if hits(rule, on: day) { return day }
+        }
+        return nil
+    }
+
+    static func line(_ rule: RecurrenceRule) -> String {
+        let interval = max(1, rule.interval)
+        switch rule.frequency {
+        case "daily":
+            return interval == 1 ? "Every day" : "Every \(interval) days"
+        case "monthly":
+            let unit = interval == 1 ? "month" : "\(interval) months"
+            if let day = rule.byMonthday { return "Every \(unit) on day \(day)" }
+            return "Every \(unit)"
+        default:
+            let unit = interval == 1 ? "week" : "\(interval) weeks"
+            let days = rule.byWeekday.compactMap { names.indices.contains($0) ? names[$0] : nil }
+            if days.isEmpty { return "Every \(unit)" }
+            return "Every \(unit) on \(days.joined(separator: ", "))"
+        }
+    }
+
+    /// True when this local day is one the rule generates. Week math follows the server's Sunday weeks.
+    static func hits(_ rule: RecurrenceRule, on day: Date) -> Bool {
+        let todayISO = dayString(day)
+        let startISO = String(rule.startDate.prefix(10))
+        guard todayISO >= startISO else { return false }
+        if let end = rule.endDate, todayISO > String(end.prefix(10)) { return false }
+        let interval = max(1, rule.interval)
+        guard let start = date(startISO), let todayDate = date(todayISO) else { return false }
+        switch rule.frequency {
+        case "daily":
+            let days = Calendar(identifier: .gregorian).dateComponents([.day], from: start, to: todayDate).day ?? 0
+            return days >= 0 && days % interval == 0
+        case "monthly":
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            let wanted = rule.byMonthday ?? utc.component(.day, from: start)
+            let months = (utc.component(.year, from: todayDate) - utc.component(.year, from: start)) * 12
+                + (utc.component(.month, from: todayDate) - utc.component(.month, from: start))
+            guard months >= 0, months % interval == 0 else { return false }
+            let dim = utc.range(of: .day, in: .month, for: todayDate)?.count ?? 31
+            return utc.component(.day, from: todayDate) == min(wanted, dim)
+        default:
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            let weekday = utc.component(.weekday, from: todayDate) - 1
+            let days = rule.byWeekday.isEmpty ? [utc.component(.weekday, from: start) - 1] : rule.byWeekday
+            guard days.contains(weekday) else { return false }
+            let weeks = utc.dateComponents([.day], from: sunday(start, utc), to: sunday(todayDate, utc)).day ?? 0
+            return weeks >= 0 && (weeks / 7) % interval == 0
+        }
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar.current
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    private static func date(_ iso: String) -> Date? {
+        let parts = iso.split(separator: "-")
+        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return utc.date(from: DateComponents(year: year, month: month, day: day))
+    }
+
+    private static func sunday(_ date: Date, _ calendar: Calendar) -> Date {
+        let weekday = calendar.component(.weekday, from: date) - 1
+        return calendar.date(byAdding: .day, value: -weekday, to: date) ?? date
+    }
+}
+
+struct RepeatPayload: Encodable {
+    let frequency: String
+    let interval: Int
+    let byWeekday: [Int]
+    let byMonthday: Int?
+    let startDate: String
+    let endDate: String?
+}
+
+struct RepeatWrite: Encodable {
+    let recurrence: RepeatPayload?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let recurrence {
+            try c.encode(recurrence, forKey: .recurrence)
+        } else {
+            try c.encodeNil(forKey: .recurrence)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case recurrence }
 }

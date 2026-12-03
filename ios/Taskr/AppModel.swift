@@ -79,41 +79,61 @@ final class AppModel: ObservableObject {
 
     func restore() async {
         defer { booting = false }
+        if let saved = LocalBoard.loadAccount() {
+            user = saved
+        }
         do {
-            user = try await api.get("auth/me")
+            let fresh: UserAccount = try await api.get("auth/me")
+            adopt(fresh)
             await syncBoard()
         } catch {
-            user = nil
+            if (error as? APIError)?.status == 401 {
+                LocalBoard.clear()
+                user = nil
+            }
         }
     }
 
     func login(email: String, password: String) async throws {
-        user = try await api.post("auth/login", body: ["email": email, "password": password])
+        let fresh: UserAccount = try await api.post("auth/login", body: ["email": email, "password": password])
+        adopt(fresh)
         await syncBoard()
     }
 
     func loginWithGoogle(idToken: String) async throws {
-        user = try await api.post("auth/google", body: [
+        let fresh: UserAccount = try await api.post("auth/google", body: [
             "idToken": idToken,
             "timezone": TimeZone.current.identifier,
         ])
+        adopt(fresh)
         await syncBoard()
     }
 
     func register(email: String, password: String, displayName: String) async throws {
         let zone = TimeZone.current.identifier
-        user = try await api.post("auth/register", body: [
+        let fresh: UserAccount = try await api.post("auth/register", body: [
             "email": email,
             "password": password,
             "displayName": displayName,
             "timezone": zone,
         ])
+        adopt(fresh)
         await syncBoard()
     }
 
     func guest() async throws {
-        user = try await api.post("auth/guest", body: ["timezone": TimeZone.current.identifier])
+        let fresh: UserAccount = try await api.post("auth/guest", body: ["timezone": TimeZone.current.identifier])
+        adopt(fresh)
         await syncBoard()
+    }
+
+    /// Keep this account on disk. A different account drops the previous list.
+    private func adopt(_ account: UserAccount) {
+        if LocalBoard.loadAccount()?.id != account.id {
+            LocalBoard.clearBoards()
+        }
+        user = account
+        LocalBoard.saveAccount(account)
     }
 
     /// The phone's saved Look, Home, and filters move onto the account once. After that, the account wins.
@@ -178,6 +198,7 @@ final class AppModel: ObservableObject {
         )
         guard let saved: UserAccount = try? await api.patch("auth/preferences", body: body) else { return }
         user = saved
+        LocalBoard.saveAccount(saved)
     }
 
     /// One row per line, on screen now. Today until the server says otherwise.
@@ -270,6 +291,7 @@ final class AppModel: ObservableObject {
         try? await api.discard("auth/logout")
         HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
         SessionShare.clear()
+        LocalBoard.clear()
         await DueAlerts.clear()
         user = nil
         talkOpen = false

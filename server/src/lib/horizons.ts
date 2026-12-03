@@ -1,9 +1,9 @@
-// Where an open task lives. Attention wins over a deadline. A missing date,
-// a past date, or a date after next calendar week is Later — still listed,
-// not treated as overnight debt on Today.
+// Where an open task lives. Attention wins over a deadline. A missing date
+// or a date after next calendar week is Later. A date before today is Past.
+// Today does not keep yesterday's work.
 import { addDaysToDateString, endOfDayInTimeZone, startOfDayInTimeZone } from "./timezone.js";
 
-export type HorizonName = "today" | "tomorrow" | "nextWeek" | "later";
+export type HorizonName = "past" | "today" | "tomorrow" | "nextWeek" | "later";
 
 export interface HorizonWindows {
   todayISO: string;
@@ -47,7 +47,7 @@ export function horizonWindows(todayISO: string, tz: string, weekStartsOn = 0): 
   };
 }
 
-export function attentionInstant(horizon: Exclude<HorizonName, "later">, windows: HorizonWindows): Date {
+export function attentionInstant(horizon: Exclude<HorizonName, "later" | "past">, windows: HorizonWindows): Date {
   if (horizon === "today") return windows.todayStart;
   if (horizon === "tomorrow") return windows.tomorrowStart;
   return windows.nextWeekStart;
@@ -63,7 +63,8 @@ export function effectiveInstant(task: {
 export function classifyInstant(date: Date | null | undefined, windows: HorizonWindows): HorizonName {
   if (!date) return "later";
   const t = date.getTime();
-  if (t >= windows.todayStart.getTime() && t <= windows.todayEnd.getTime()) return "today";
+  if (t < windows.todayStart.getTime()) return "past";
+  if (t <= windows.todayEnd.getTime()) return "today";
   if (t >= windows.tomorrowStart.getTime() && t <= windows.tomorrowEnd.getTime()) return "tomorrow";
   if (t >= windows.nextWeekStart.getTime() && t <= windows.nextWeekEnd.getTime()) return "nextWeek";
   return "later";
@@ -78,6 +79,7 @@ export function classifyTask(
 
 /** occurrenceDate is a calendar day stored at UTC midnight. Compare the date string, not the instant. */
 export function classifyDateString(dateISO: string, windows: HorizonWindows): HorizonName {
+  if (dateISO < windows.todayISO) return "past";
   if (dateISO === windows.todayISO) return "today";
   if (dateISO === windows.tomorrowISO) return "tomorrow";
   if (dateISO >= windows.nextWeekStartISO && dateISO <= windows.nextWeekEndISO) return "nextWeek";
@@ -85,6 +87,7 @@ export function classifyDateString(dateISO: string, windows: HorizonWindows): Ho
 }
 
 export function horizonLabel(name: HorizonName): string {
+  if (name === "past") return "Past";
   if (name === "today") return "Today";
   if (name === "tomorrow") return "Tomorrow";
   if (name === "nextWeek") return "Upcoming";

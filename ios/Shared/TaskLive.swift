@@ -75,8 +75,14 @@ enum LiveTaskRemote {
         return await send("POST", "tasks/\(taskId)/occurrences/\(occ)/complete")
     }
 
+    static func snooze(_ taskId: String, until: String) async -> Bool {
+        let body = try? JSONSerialization.data(withJSONObject: ["until": until])
+        return await fetch("POST", "tasks/\(taskId)/snooze", body: body) != nil
+    }
+
     private static func pendingOccurrence(_ taskId: String) async -> String? {
-        guard let data = await fetch("GET", "tasks?view=today") else { return nil }
+        let zone = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+        guard let data = await fetch("GET", "tasks?view=today&tz=\(zone)") else { return nil }
         struct Payload: Decodable {
             struct Occ: Decodable { let id: String; let taskId: String; let status: String }
             let occurrences: [Occ]

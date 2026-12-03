@@ -3,7 +3,9 @@ import SwiftUI
 struct MacBoard: View {
     @EnvironmentObject private var model: MacModel
     @Environment(\.macColors) private var palette
-    @AppStorage("taskr.mac.doneOpen") private var doneOpen = true
+    @State private var doneOpen = false
+    @State private var doneLimit = 10
+    @State private var followUpsOpen = false
     @State private var draft = ""
     @State private var searchOpen = false
     @State private var filtersOpen = false
@@ -52,9 +54,20 @@ struct MacBoard: View {
             MacRecentSheet()
                 .environmentObject(model)
         }
+        .sheet(isPresented: $followUpsOpen) {
+            MacPendingSheet { await model.reload() }
+                .environmentObject(model)
+                .frame(width: 460, height: 560)
+        }
         .sheet(isPresented: $model.talkOpen) {
             MacTalk()
                 .environmentObject(model)
+        }
+        .onChange(of: model.incoming?.id) { _, _ in
+            guard let task = model.incoming else { return }
+            accountOpen = false
+            detail = task
+            model.incoming = nil
         }
     }
 
@@ -108,6 +121,27 @@ struct MacBoard: View {
             }
             if filtersOpen {
                 filters
+            }
+            if model.bucketSpot != "__archive", !model.followUps.isEmpty {
+                Button { followUpsOpen = true } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tray.full")
+                        Text(model.followUps.count == 1 ? "1 pending task" : "\(model.followUps.count) pending tasks")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             if let error = model.error {
                 Text(error).font(.caption).foregroundStyle(palette.danger)
@@ -163,6 +197,9 @@ struct MacBoard: View {
 
     @ViewBuilder
     private var todayRows: some View {
+        if let pulse = model.pulse, pulse.available {
+            MacPulseCard(pulse: pulse)
+        }
         if pending.isEmpty && pendingOccurrences.isEmpty && tomorrowPending.isEmpty && doneHere.isEmpty {
             Text("Nothing for today.")
                 .foregroundStyle(palette.muted)
@@ -192,19 +229,31 @@ struct MacBoard: View {
     @ViewBuilder
     private var everythingRows: some View {
         let stacks = horizonStacks
-        if stacks.allSatisfy({ $0.1.isEmpty }) && pendingOccurrences.isEmpty {
+        if stacks.allSatisfy({ $0.1.isEmpty }) && pastOccurrences.isEmpty && pendingOccurrences.isEmpty {
             Text("Nothing here.")
                 .foregroundStyle(palette.muted)
                 .padding(.top, 8)
         }
         ForEach(Array(stacks.enumerated()), id: \.element.0.id) { index, stack in
-            if !stack.1.isEmpty || stack.0 == .tomorrow {
+            if stack.1.isEmpty, stack.0 == .tomorrow {
+                Text("Nothing for tomorrow.")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.muted)
+                    .padding(.top, index == 0 ? 4 : 8)
+            } else if stack.0 == .past, stack.1.isEmpty, pastOccurrences.isEmpty {
+                EmptyView()
+            } else if !stack.1.isEmpty || (stack.0 == .past && !pastOccurrences.isEmpty) {
                 Text(stack.0.label)
                     .font(.headline)
                     .foregroundStyle(palette.ink)
                     .padding(.top, index == 0 ? 4 : 12)
                 ForEach(stack.1) { task in
                     taskRow(task, place: stack.0)
+                }
+                if stack.0 == .past {
+                    ForEach(pastOccurrences) { item in
+                        occurrenceRow(item)
+                    }
                 }
             }
         }
@@ -252,39 +301,58 @@ struct MacBoard: View {
         }
     }
 
+    private var doneTaskSlice: [MacTask] { Array(doneHere.prefix(doneLimit)) }
+    private var doneOccurrenceSlice: [MacOccurrence] {
+        Array(doneOccurrences.prefix(max(0, doneLimit - doneHere.count)))
+    }
+    private var doneHasMore: Bool {
+        doneTaskSlice.count + doneOccurrenceSlice.count < doneHere.count + doneOccurrences.count
+    }
+
     @ViewBuilder
     private var doneBucket: some View {
-        if !model.hideFinished, !doneHere.isEmpty || !doneOccurrences.isEmpty {
-                Button {
-                    withAnimation(.easeOut(duration: 0.2)) { doneOpen.toggle() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.success)
-                        Text("Done").font(.headline).foregroundStyle(palette.ink)
-                        Text("\(doneHere.count + doneOccurrences.count)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.muted)
-                        Spacer()
-                        Image(systemName: "chevron.down")
-                            .rotationEffect(.degrees(doneOpen ? 0 : -90))
-                            .foregroundStyle(palette.muted)
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 8)
+        if !doneHere.isEmpty || !doneOccurrences.isEmpty {
+            Button {
                 if doneOpen {
-                    ForEach(doneHere) { task in
-                        taskRow(task, place: model.list == .today ? .today : place(of: task))
-                    }
-                    ForEach(doneOccurrences) { item in
-                        occurrenceRow(item)
-                    }
+                    doneOpen = false
+                } else {
+                    doneLimit = 10
+                    doneOpen = true
                 }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.success)
+                    Text("Done").font(.headline).foregroundStyle(palette.ink)
+                    Text("\(doneHere.count + doneOccurrences.count)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.muted)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(doneOpen ? 0 : -90))
+                        .foregroundStyle(palette.muted)
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
+            if doneOpen {
+                ForEach(doneTaskSlice) { task in
+                    taskRow(task, place: model.list == .today ? .today : place(of: task))
+                }
+                ForEach(doneOccurrenceSlice) { item in
+                    occurrenceRow(item)
+                }
+                if doneHasMore {
+                    Color.clear.frame(height: 1).onAppear { doneLimit += 10 }
+                }
+            }
         }
     }
 
     private func taskRow(_ task: MacTask, place: Horizon) -> some View {
-        MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed") {
+        MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed", overdue: MacDue.task(task, zone: model.user?.timezone)) {
             await model.toggle(task)
         } open: {
             guard !task.id.hasPrefix("local-") else { return }
@@ -308,7 +376,10 @@ struct MacBoard: View {
         MacTaskLine(
             task: item.task ?? MacTask(id: item.taskId, title: "Task", status: item.status),
             zone: model.user?.timezone,
-            done: item.status == "completed"
+            done: item.status == "completed",
+            overdue: MacDue.occurrence(item, zone: model.user?.timezone),
+            overdueNote: MacDue.note(item),
+            repeatLine: item.task?.recurrenceRule.map(MacRepeatPhrase.line)
         ) {
             await model.toggle(item)
         } open: {
@@ -456,14 +527,26 @@ struct MacBoard: View {
         return bucketId == model.bucketSpot
     }
 
+    private var pastOccurrences: [MacOccurrence] {
+        guard model.list == .all else { return [] }
+        return model.occurrences.filter { $0.status != "completed" && inSpot($0.task?.bucketId) }
+    }
+
     private func place(of task: MacTask) -> Horizon {
         let raw = task.attentionDate ?? task.hardDeadline
         guard let raw, let instant = ISO.date(raw) else { return .later }
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: model.user?.timezone ?? "") ?? .current
+        cal.timeZone = .current
         let day = cal.startOfDay(for: instant)
         let today = cal.startOfDay(for: Date())
-        if day < today { return .later }
+        if day < today, let rule = task.recurrenceRule, let next = MacRepeatPhrase.nextDate(rule, from: today) {
+            return bucket(next, today: today, cal: cal)
+        }
+        return bucket(day, today: today, cal: cal)
+    }
+
+    private func bucket(_ day: Date, today: Date, cal: Calendar) -> Horizon {
+        if day < today { return .past }
         if day == today { return .today }
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: today), day == tomorrow { return .tomorrow }
         guard let upcomingStart = cal.date(byAdding: .day, value: 2, to: today) else { return .later }
@@ -517,6 +600,9 @@ struct MacTaskLine: View {
     let task: MacTask
     let zone: String?
     let done: Bool
+    var overdue = false
+    var overdueNote: String? = nil
+    var repeatLine: String? = nil
     let toggle: () async -> Void
     let open: () -> Void
     @State private var poof = false
@@ -580,24 +666,43 @@ struct MacTaskLine: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .leading) {
+            if overdue && !done {
+                Capsule()
+                    .fill(late)
+                    .frame(width: 4)
+                    .padding(.vertical, 10)
+                    .padding(.leading, 3)
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(poof ? palette.success.opacity(0.28) : palette.border))
         .offset(y: poof ? -8 : 0)
         .animation(.easeOut(duration: 0.55), value: poof)
         .overlay { if poof { MacSparkleBurst(moving: !fading).allowsHitTesting(false) } }
     }
 
+    private var schedule: String? { repeatLine ?? task.recurrenceRule.map(MacRepeatPhrase.line) }
+
     private var hasMeta: Bool {
-        task.bucket != nil || task.importance == "high" || task.effort != nil || task.estimateMinutes != nil
-            || task.attentionDate != nil || task.hardDeadline != nil
+        overdue || schedule != nil || task.bucket != nil || task.importance == "high" || task.effort != nil || task.estimateMinutes != nil
+            || whenLabel != nil
             || !(task.waitingOn ?? "").isEmpty || !(task.notes ?? "").isEmpty
             || (done && ISO.doneIn(from: task.createdAt, to: task.completedAt) != nil)
+    }
+
+    private var madeStamp: Bool {
+        guard let attention = task.attentionDate.flatMap(ISO.date),
+              let created = task.createdAt.flatMap(ISO.date) else { return false }
+        return abs(attention.timeIntervalSince(created)) < 15
     }
 
     private var meta: some View {
         HStack(spacing: 6) {
             if task.importance == "high" { pill("Important") }
             if let effort = task.effort { pill("\(effort.capitalized) effort") }
-            if let label = whenLabel { pill(label) }
+            if overdue && !done { latePill("Overdue") }
+            if let label = overdueNote ?? whenLabel { pill(label) }
+            if let schedule { pill(schedule) }
             if let wait = task.waitingOn, !wait.isEmpty { pill("Waiting: \(wait)") }
             if let minutes = task.estimateMinutes { pill("~\(minutes)m") }
             if done, let span = ISO.doneIn(from: task.createdAt, to: task.completedAt) { pill(span) }
@@ -608,13 +713,29 @@ struct MacTaskLine: View {
     }
 
     private var whenLabel: String? {
-        let scheduled = task.attentionDate.flatMap(ISO.date)
-        let deadline = task.hardDeadline.flatMap(ISO.date)
-        guard let date = scheduled ?? deadline else { return nil }
+        if let scheduled = task.attentionDate.flatMap(ISO.date), !madeStamp {
+            return dayText(scheduled, due: false)
+        }
+        guard let deadline = task.hardDeadline.flatMap(ISO.date) else { return nil }
+        return dayText(deadline, due: true)
+    }
+
+    private var late: Color { Color(red: 0.73, green: 0.38, blue: 0.36) }
+
+    private func latePill(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(late)
+            .clipShape(Capsule())
+    }
+
+    private func dayText(_ date: Date, due: Bool) -> String {
         let time = MacDay.isDateOnly(date, zone: zone) ? nil : date
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         let text = time == nil ? day : "\(day) \(date.formatted(date: .omitted, time: .shortened))"
-        return scheduled == nil ? "Due \(text)" : text
+        return due ? "Due \(text)" : text
     }
 
     private func pill(_ text: String) -> some View {
@@ -689,6 +810,61 @@ private struct MacSparkleBurst: View {
             stop.disablesAnimations = true
             withTransaction(stop) { twinkle = false }
         }
+    }
+}
+
+private struct MacPulseCard: View {
+    @Environment(\.macColors) private var palette
+    let pulse: MacPulse
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Stats").font(.headline).foregroundStyle(palette.ink)
+            HStack(alignment: .top) {
+                cell("Made", "\(pulse.made)", "\(pulse.madeThisWeek) this week")
+                cell("Solved", "\(pulse.solved)", "\(pulse.solvedThisWeek) this week")
+            }
+            HStack(alignment: .top) {
+                cell("Typical", typical.value, typical.note)
+                cell("Versus due", due.value, due.note)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
+    }
+
+    private func cell(_ label: String, _ value: String, _ note: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
+            Text(value).font(.title3.weight(.semibold)).foregroundStyle(palette.ink)
+            Text(note).font(.caption).foregroundStyle(palette.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var typical: (value: String, note: String) {
+        guard let minutes = pulse.typicalSolveMinutes else { return ("—", "Finish one") }
+        if minutes < 1 { return ("Under 1 min", "to finish") }
+        return (span(minutes), "to finish")
+    }
+
+    private var due: (value: String, note: String) {
+        guard pulse.dueCompared > 0, let median = pulse.dueMedianMinutes else { return ("—", "No due date yet") }
+        let note = pulse.dueEarly == 0 && pulse.dueLate == 0 ? "On the day" : "\(pulse.dueEarly) early · \(pulse.dueLate) late"
+        if abs(median) < 1 { return ("On time", note) }
+        if median < 0 { return ("\(span(-median)) early", note) }
+        return ("\(span(median)) late", note)
+    }
+
+    private func span(_ minutes: Int) -> String {
+        if minutes < 60 { return minutes == 1 ? "1 min" : "\(minutes) min" }
+        let hours = minutes / 60
+        if hours < 24 { return hours == 1 ? "1 hour" : "\(hours) hours" }
+        let days = hours / 24
+        return days == 1 ? "1 day" : "\(days) days"
     }
 }
 

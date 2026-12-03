@@ -10,6 +10,7 @@ import {
   addDaysToDateString,
   endOfDayInTimeZone,
   getCurrentDateInTimeZone,
+  validTimeZone,
   dateAtMinutes,
   startOfDayInTimeZone,
 } from "../timezone.js";
@@ -40,7 +41,7 @@ export type TaskOp =
   | { ok: false; status: number; error: string };
 
 function attentionOn(
-  horizon: Exclude<HorizonName, "later">,
+  horizon: Exclude<HorizonName, "later" | "past">,
   windows: ReturnType<typeof horizonWindows>,
   tz: string,
   timeMinutes: number | null | undefined
@@ -50,9 +51,10 @@ function attentionOn(
   return dateAtMinutes(day, tz, timeMinutes);
 }
 
-async function clock(userId: string) {
+async function clock(userId: string, zone?: string) {
   const prefs = await prisma.userPreferences.findUnique({ where: { userId } });
-  const tz = prefs?.timezone ?? "UTC";
+  const stored = prefs?.timezone ?? "UTC";
+  const tz = zone && validTimeZone(zone) ? zone : stored;
   const weekStartsOn = prefs?.weekStartsOn ?? 0;
   const todayISO = getCurrentDateInTimeZone(tz);
   return { tz, weekStartsOn, todayISO, windows: horizonWindows(todayISO, tz, weekStartsOn) };
@@ -196,10 +198,15 @@ export async function reopenTask(userId: string, taskId: string): Promise<TaskOp
   };
 }
 
-export async function setHorizon(userId: string, taskId: string, horizon: HorizonName): Promise<TaskOp> {
+export async function setHorizon(
+  userId: string,
+  taskId: string,
+  horizon: Exclude<HorizonName, "past">,
+  zone?: string
+): Promise<TaskOp> {
   const task = await ownedTask(userId, taskId);
   if (!task) return { ok: false, status: 404, error: "Task not found" };
-  const { windows } = await clock(userId);
+  const { windows } = await clock(userId, zone);
   const updated = await prisma.task.update({
     where: { id: task.id },
     data:
@@ -311,7 +318,7 @@ export async function createAssistantTask(
   userId: string,
   input: {
     title: string;
-    horizon?: HorizonName | null;
+    horizon?: Exclude<HorizonName, "past"> | null;
     bucketName?: string | null;
     estimateMinutes?: number | null;
     importance?: "low" | "medium" | "high" | null;

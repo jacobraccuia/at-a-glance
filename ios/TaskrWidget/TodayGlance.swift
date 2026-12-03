@@ -45,7 +45,8 @@ struct TodayGlance: Codable {
 
     private static func fetch() async -> TodayGlance? {
         guard let header = UserDefaults(suiteName: appGroup)?.string(forKey: "cookie"), !header.isEmpty else { return nil }
-        guard let today = await get("tasks?view=today", cookie: header, as: WireToday.self) else { return nil }
+        let zone = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+        guard let today = await get("tasks?view=today&tz=\(zone)", cookie: header, as: WireToday.self) else { return nil }
         let active = today.tasks.filter { $0.status == "active" }
         let pending = today.occurrences.filter { $0.status == "pending" }
         let titles = Array((active.map(\.title) + pending.compactMap { $0.task?.title }).prefix(3))

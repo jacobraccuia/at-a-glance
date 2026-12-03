@@ -6,6 +6,7 @@ struct MainShell: View {
     @Environment(\.palette) private var palette
     /// One list state for the top chips and the bottom tabs.
     @State private var boardView: BoardView = .all
+    @State private var accountOpen = false
     @State private var appliedHome = false
     /// Keyboard height from the bottom of the screen. Zero when it is hidden.
     @State private var keyboardOverlap: CGFloat = 0
@@ -21,16 +22,18 @@ struct MainShell: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(palette.accentSoft)
                     }
-                    TaskBoardView(view: $boardView)
+                    TaskBoardView(view: $boardView, accountOpen: $accountOpen)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.bg)
             }
             .ignoresSafeArea(edges: .bottom)
 
-            bottomChrome
-                .padding(.bottom, keyboardOverlap > 0 ? keyboardOverlap + 8 : min(homeInset, 16))
-                .ignoresSafeArea(edges: .bottom)
+            if !accountOpen {
+                bottomChrome
+                    .padding(.bottom, keyboardOverlap > 0 ? keyboardOverlap + 8 : min(homeInset, 16))
+                    .ignoresSafeArea(edges: .bottom)
+            }
 
             if model.talkOpen {
                 LiveTalkSheet()
@@ -38,6 +41,11 @@ struct MainShell: View {
             }
         }
         .animation(.spring(duration: 0.28), value: model.talkOpen)
+        .fullScreenCover(isPresented: $accountOpen) {
+            AccountView()
+                .environmentObject(model)
+                .environment(\.palette, palette)
+        }
         .onAppear {
             guard !appliedHome else { return }
             appliedHome = true

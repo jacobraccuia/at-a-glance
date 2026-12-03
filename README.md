@@ -12,9 +12,16 @@ was set. A sideways swipe has to be deliberate. Account is the profile icon.
 Talk opens Puck. The mic starts immediately. A quiet call hangs up after
 20 seconds. A named clock time stays on that day. Midnight means the day
 only. A capture with no date goes to **Today**. Saying later stays Later.
-The groups are Today, Tomorrow, Upcoming, and Later. Everything hides
-completed tasks unless the filter is Completed. **Hide work** drops the
-Work bucket until you turn it back on.
+The groups are Past, Today, Tomorrow, Upcoming, and Later. Past is first
+in the menu. An unfinished day before today sits in Past. Everything hides
+Past when it is empty, and hides completed tasks unless the filter is
+Completed. Today follows the timezone the phone or Mac is in. A passed
+time on that same day shows an Overdue pill beside the date. **Hide work**
+drops the Work bucket until you turn it back on.
+The last signed-in account and the last Today and Everything lists stay
+on the device. A save older than 5 minutes says Out of date.
+New follow-ups show as a pending bar. Each integration can send them to
+pending or always create them. A task can repeat. Done starts closed.
 Every account starts with **Main**. It can be renamed and it cannot be archived.
 Moving a task into a bucket teaches the next similar capture.
 Guest login for phone testing.
@@ -113,7 +120,7 @@ xcodebuild -project ios/Taskr.xcodeproj -scheme Taskr \
 ## Mac app
 
 Menu-bar Taskr (`macos/`). Default: menu bar only. **Settings → Show in Dock** (or right-click the menu bar icon) puts the icon in the Dock.
-Account opens in the main panel (Back), not a popup sheet.
+The list, meetings, notifications, and buckets match the phone. Account opens in the main panel (Back), not a popup sheet.
 
 Install the latest local Release build into `/Applications` (this is the path to use day to day):
 

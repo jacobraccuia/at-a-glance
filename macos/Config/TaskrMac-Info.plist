@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Taskr puts a timed task on a Taskr calendar.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Taskr puts a timed task on a Taskr calendar.</string>
 	<key>CFBundleIconFile</key>
 	<string>Taskr</string>
 	<key>LSMultipleInstancesProhibited</key>

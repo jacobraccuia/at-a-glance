@@ -11,6 +11,7 @@ struct MacIntegrationConnection: Decodable, Identifiable {
     let hasApiKey: Bool
     let webhookUrl: String?
     let legacyWriterRetired: Bool
+    let delivery: String?
 }
 
 struct MacCreatedConnection: Decodable {
@@ -46,6 +47,8 @@ struct MacReviewCandidate: Decodable, Identifiable {
     let publicationOutcome: String
     let publishedPreview: Preview
     let evidence: Evidence?
+    let provider: String?
+    let reviewState: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,10 +63,12 @@ struct MacReviewCandidate: Decodable, Identifiable {
         } else {
             evidence = nil
         }
+        provider = try c.decodeIfPresent(String.self, forKey: .provider)
+        reviewState = try c.decodeIfPresent(String.self, forKey: .reviewState)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, group, publicationOutcome, publishedPreview, evidence
+        case id, group, publicationOutcome, publishedPreview, evidence, provider, reviewState
     }
 }
 
@@ -79,6 +84,8 @@ struct MacMeetings: View {
     @State private var note: String?
     @State private var savingKey = false
     @State private var starting = false
+    @State private var scanning = false
+    @State private var changingKey = false
 
     /// Processing allowed + mode not off (may still be paused).
     private var draftingArmed: Bool {
@@ -103,10 +110,20 @@ struct MacMeetings: View {
                     setupBlock(url: webhookUrl, secret: nil)
                 }
 
-                if !connection.hasApiKey {
-                    SecureField("Krisp read-only API key", text: $apiKey)
-                    Button(savingKey ? "Saving…" : "Save API key") { Task { await saveKey() } }
-                        .disabled(savingKey || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                if connection.hasApiKey {
+                    Picker("New follow-ups", selection: Binding(
+                        get: { connection.delivery == "create" ? "create" : "pending" },
+                        set: { value in Task { await setDelivery(value) } }
+                    )) {
+                        Text("Send to pending").tag("pending")
+                        Text("Always create").tag("create")
+                    }
+                    .pickerStyle(.segmented)
+                    Text(connection.delivery == "create"
+                         ? "New follow-ups go straight onto your list."
+                         : "New follow-ups wait in Pending at the top of the list.")
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
                 }
 
                 HStack {
@@ -122,6 +139,19 @@ struct MacMeetings: View {
                     }
                 }
 
+                if connection.hasApiKey {
+                    Button(scanning ? "Scanning…" : "Scan past meetings") { Task { await discover() } }
+                        .disabled(scanning)
+                }
+                if !connection.hasApiKey || changingKey {
+                    SecureField("Krisp read-only API key", text: $apiKey)
+                    Button(savingKey ? "Saving…" : "Save key") { Task { await saveKey() } }
+                        .disabled(savingKey || apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                } else {
+                    Button("Change key") { changingKey = true }
+                }
+                Button("Disconnect Krisp") { Task { await disconnect() } }
+                    .foregroundStyle(palette.danger)
                 if let note {
                     Text(note).font(.caption).foregroundStyle(palette.success)
                 }
@@ -190,11 +220,10 @@ struct MacMeetings: View {
             return "Ready. Start drafting when you want Taskr to read meetings."
         }
         guard let raw = connection.lastEventAt, let date = ISO.date(raw) else {
-            return "Key saved. No meeting from Krisp yet."
+            return "No meeting from Krisp yet."
         }
         let when = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
-        if connection.mode == "live" { return "Last Krisp meeting, \(when)." }
-        return "Last Krisp meeting, \(when). Nothing becomes a task until you approve it."
+        return "Last Krisp meeting, \(when)."
     }
 
     private func load() async {
@@ -203,12 +232,15 @@ struct MacMeetings: View {
             let rows: [MacIntegrationConnection] = try await model.api.get("integrations")
             connection = rows.first { $0.provider == "krisp" }
             webhookUrl = connection?.webhookUrl
+            if connection?.health == "credential_failed" { changingKey = true }
         } catch {
             self.error = error.localizedDescription
             return
         }
         do {
-            candidates = try await model.api.get("integrations/candidates")
+            let rows: [MacReviewCandidate] = try await model.api.get("integrations/candidates?pending=1")
+            candidates = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+            await model.refreshFollowUps()
         } catch {
             candidates = []
             self.error = error.localizedDescription
@@ -238,8 +270,8 @@ struct MacMeetings: View {
                 body: ApiKeyMacBody(apiKey: apiKey)
             )
             apiKey = ""
+            changingKey = false
             await load()
-            note = "Key saved."
         } catch {
             self.error = error.localizedDescription
         }
@@ -252,12 +284,75 @@ struct MacMeetings: View {
         error = nil
         defer { starting = false }
         do {
+            let create = connection.delivery == "create"
             let _: MacIntegrationConnection = try await model.api.patch(
                 "integrations/\(connection.id)",
-                body: StartDraftMacBody()
+                body: DeliveryMacBody(
+                    publicationMode: create ? "automatic" : "review",
+                    automaticPublish: create,
+                    mode: create ? "live" : "shadow",
+                    legacyWriterRetired: create || connection.legacyWriterRetired,
+                    processingEnabled: true
+                )
             )
             await load()
-            note = "Drafting on. New meetings show up under Follow-ups."
+            note = create
+                ? "Drafting on. New follow-ups go on your list."
+                : "Drafting on. New follow-ups show in Pending."
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func setDelivery(_ value: String) async {
+        guard let connection else { return }
+        let create = value == "create"
+        let drafting = connection.processingEnabled && connection.mode != "off"
+        do {
+            let _: MacIntegrationConnection = try await model.api.patch(
+                "integrations/\(connection.id)",
+                body: DeliveryMacBody(
+                    publicationMode: create ? "automatic" : "review",
+                    automaticPublish: create,
+                    mode: create && drafting ? "live" : (!create && drafting ? "shadow" : connection.mode),
+                    legacyWriterRetired: (create && drafting) || connection.legacyWriterRetired,
+                    processingEnabled: nil
+                )
+            )
+            await load()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func discover() async {
+        guard let connection, !scanning else { return }
+        scanning = true
+        note = "Looking through past meetings."
+        error = nil
+        defer { scanning = false }
+        do {
+            let result: DiscoverMacResult = try await model.api.post(
+                "integrations/\(connection.id)/discover",
+                body: EmptyMacJSON()
+            )
+            note = result.already == true
+                ? "Already looking through past meetings. Drafts show up below."
+                : "Looking through past meetings. Drafts show up below when they’re ready."
+            await load()
+        } catch {
+            note = nil
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func disconnect() async {
+        guard let connection else { return }
+        do {
+            try await model.api.postVoid("integrations/\(connection.id)/disconnect", body: EmptyMacJSON())
+            self.connection = nil
+            secretOnce = nil
+            await load()
         } catch {
             self.error = error.localizedDescription
         }
@@ -283,17 +378,107 @@ struct MacMeetings: View {
                 body: DecideMacBody(action: action)
             )
             await load()
+            await model.reload()
         } catch {
             self.error = error.localizedDescription
         }
     }
 }
 
+struct MacPendingSheet: View {
+    @EnvironmentObject private var model: MacModel
+    @Environment(\.macColors) private var palette
+    @Environment(\.dismiss) private var dismiss
+    var onChange: () async -> Void
+    @State private var items: [MacReviewCandidate] = []
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Pending").font(.headline)
+                Spacer()
+                Button("Done") { dismiss() }
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(palette.danger)
+            }
+            if items.isEmpty {
+                Text("Nothing waiting.").foregroundStyle(palette.muted)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(items) { candidate in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(candidate.publishedPreview.title).font(.headline)
+                            if candidate.provider == "krisp" {
+                                Text("Krisp").font(.caption).foregroundStyle(palette.muted)
+                            }
+                            if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
+                                Text(next).font(.caption).foregroundStyle(palette.muted)
+                            }
+                            HStack {
+                                Button("Add") { Task { await decide(candidate.id, "publish") } }
+                                Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
+                                Button("Dismiss") { Task { await decide(candidate.id, "dismiss") } }
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            let rows: [MacReviewCandidate] = try await model.api.get("integrations/candidates?pending=1")
+            items = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func decide(_ id: String, _ action: String) async {
+        do {
+            try await model.api.postVoid("integrations/candidates/\(id)/decide", body: DecideMacBody(action: action))
+            await load()
+            await onChange()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct DiscoverMacResult: Decodable { let already: Bool? }
 private struct EmptyMacJSON: Encodable {}
 private struct ApiKeyMacBody: Encodable { let apiKey: String }
-private struct StartDraftMacBody: Encodable {
-    let processingEnabled = true
-    let mode = "shadow"
+private struct DeliveryMacBody: Encodable {
+    let publicationMode: String
+    let automaticPublish: Bool
+    let mode: String
+    let legacyWriterRetired: Bool
+    let processingEnabled: Bool?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(publicationMode, forKey: .publicationMode)
+        try c.encode(automaticPublish, forKey: .automaticPublish)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(legacyWriterRetired, forKey: .legacyWriterRetired)
+        try c.encodeIfPresent(processingEnabled, forKey: .processingEnabled)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case publicationMode, automaticPublish, mode, legacyWriterRetired, processingEnabled
+    }
 }
 private struct PauseMacBody: Encodable { let paused: Bool }
 private struct DecideMacBody: Encodable { let action: String }

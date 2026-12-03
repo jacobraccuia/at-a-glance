@@ -11,8 +11,8 @@ describe("horizon windows", () => {
     expect(windows.nextWeekEndISO).toBe("2026-12-05");
   });
 
-  it("sends past and far dates to Later", () => {
-    expect(classifyInstant(new Date("2026-11-23T15:00:00.000Z"), windows)).toBe("later");
+  it("sends a past date to Past and a far date to Later", () => {
+    expect(classifyInstant(new Date("2026-11-23T15:00:00.000Z"), windows)).toBe("past");
     expect(classifyInstant(new Date("2026-11-24T15:00:00.000Z"), windows)).toBe("today");
     expect(classifyInstant(new Date("2026-11-25T15:00:00.000Z"), windows)).toBe("tomorrow");
     expect(classifyInstant(new Date("2026-11-28T15:00:00.000Z"), windows)).toBe("nextWeek");
@@ -22,6 +22,7 @@ describe("horizon windows", () => {
   });
 
   it("classifies occurrence calendar days the same way", () => {
+    expect(classifyDateString("2026-11-23", windows)).toBe("past");
     expect(classifyDateString("2026-11-24", windows)).toBe("today");
     expect(classifyDateString("2026-12-20", windows)).toBe("later");
   });

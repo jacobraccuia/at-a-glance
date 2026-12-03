@@ -12,16 +12,21 @@ struct MacDetail: View {
     @State private var waiting = ""
     @State private var whenOn = false
     @State private var when = Date()
-    @State private var timeOn = false
-    @State private var whenTime = Date()
     @State private var deadlineOn = false
     @State private var deadline = Date()
-    @State private var deadlineTimeOn = false
-    @State private var deadlineTime = Date()
     @State private var importance = "medium"
     @State private var effort = ""
     @State private var bucketId = ""
     @State private var error: String?
+    @State private var repeats = false
+    @State private var repeatReady = false
+    @State private var frequency = "weekly"
+    @State private var interval = 1
+    @State private var weekdays: Set<Int> = []
+    @State private var monthDay = 1
+    @State private var repeatStart = Date()
+    @State private var repeatEnds = false
+    @State private var repeatEnd = Date()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,7 +43,7 @@ struct MacDetail: View {
                 VStack(alignment: .leading, spacing: 12) {
                     card {
                         HStack(spacing: 8) {
-                            ForEach(Horizon.allCases) { horizon in
+                            ForEach(Horizon.allCases.filter { $0 != .past }) { horizon in
                                 Button(horizon.label) {
                                     Task { await model.move(task, horizon: horizon.rawValue, label: horizon.label) }
                                 }
@@ -57,27 +62,58 @@ struct MacDetail: View {
                             .foregroundStyle(notes.isEmpty ? palette.muted : palette.ink)
                     }
                     card {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("When").font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
-                                Text(whenOn ? MacDay.phrase(when, time: timeOn ? whenTime : nil) : "No day")
-                                    .font(.headline)
-                            }
-                            Spacer()
-                            Toggle("Day", isOn: $whenOn).labelsHidden()
+                        row("Due Date") {
+                            Toggle("Due Date", isOn: $whenOn).labelsHidden()
                         }
                         if whenOn {
-                            DatePicker("Day", selection: $when, displayedComponents: .date).labelsHidden()
-                            HStack {
-                                Text("Time").foregroundStyle(palette.muted)
-                                Spacer()
-                                if timeOn {
-                                    DatePicker("Time", selection: $whenTime, displayedComponents: .hourAndMinute).labelsHidden()
-                                } else {
-                                    Text("None").foregroundStyle(palette.muted)
-                                }
-                                Toggle("Time", isOn: $timeOn).labelsHidden()
+                            DatePicker("Due Date", selection: $when, displayedComponents: [.date, .hourAndMinute])
+                                .labelsHidden()
+                        }
+                        row("Deadline") {
+                            Toggle("Deadline", isOn: $deadlineOn).labelsHidden()
+                        }
+                        if deadlineOn {
+                            DatePicker("Deadline", selection: $deadline, displayedComponents: [.date, .hourAndMinute]).labelsHidden()
+                        }
+                        row("Repeats") {
+                            Toggle("Repeats", isOn: $repeats).labelsHidden()
+                        }
+                        if repeats {
+                            Stepper("Every \(interval)", value: $interval, in: 1...52)
+                            Picker("How often", selection: $frequency) {
+                                Text("Days").tag("daily")
+                                Text("Weeks").tag("weekly")
+                                Text("Months").tag("monthly")
                             }
+                            .pickerStyle(.segmented)
+                            if frequency == "weekly" {
+                                HStack(spacing: 4) {
+                                    ForEach(0..<7, id: \.self) { day in
+                                        let on = weekdays.contains(day)
+                                        Button(MacRepeatPhrase.names[day]) {
+                                            if on { weekdays.remove(day) } else { weekdays.insert(day) }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.vertical, 6)
+                                        .frame(maxWidth: .infinity)
+                                        .background(on ? palette.accent : palette.bg)
+                                        .foregroundStyle(on ? Color.white : palette.ink)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                }
+                            }
+                            if frequency == "monthly" {
+                                Stepper("On day \(monthDay)", value: $monthDay, in: 1...31)
+                            }
+                            DatePicker("Starts", selection: $repeatStart, displayedComponents: .date)
+                            Toggle("Ends", isOn: $repeatEnds)
+                            if repeatEnds {
+                                DatePicker("Until", selection: $repeatEnd, displayedComponents: .date)
+                            }
+                            Text("The time comes from Due Date. A date with no time does not turn red.")
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
                         }
                     }
                     card {
@@ -112,22 +148,6 @@ struct MacDetail: View {
                             TextField("Who or what", text: $waiting)
                                 .multilineTextAlignment(.trailing)
                         }
-                        row("Deadline") {
-                            Toggle("Deadline", isOn: $deadlineOn).labelsHidden()
-                        }
-                        if deadlineOn {
-                            DatePicker("Deadline day", selection: $deadline, displayedComponents: .date).labelsHidden()
-                            HStack {
-                                Text("Deadline time").foregroundStyle(palette.muted)
-                                Spacer()
-                                if deadlineTimeOn {
-                                    DatePicker("Deadline time", selection: $deadlineTime, displayedComponents: .hourAndMinute).labelsHidden()
-                                } else {
-                                    Text("None").foregroundStyle(palette.muted)
-                                }
-                                Toggle("Deadline time", isOn: $deadlineTimeOn).labelsHidden()
-                            }
-                        }
                     }
                     if task.status == "completed", let span = ISO.doneIn(from: task.createdAt, to: task.completedAt) {
                         Text(span).font(.footnote).foregroundStyle(palette.muted)
@@ -148,6 +168,24 @@ struct MacDetail: View {
         .task(id: task.id) { load() }
     }
 
+    private func withTime(_ date: Date) -> Date {
+        guard MacDay.isDateOnly(date, zone: model.user?.timezone) else { return date }
+        let morning = Calendar.current.date(from: DateComponents(hour: 9, minute: 0)) ?? date
+        return MacDay.combine(day: date, time: morning)
+    }
+
+    private var repeatBody: MacRepeatWrite {
+        guard repeats else { return MacRepeatWrite(recurrence: nil) }
+        return MacRepeatWrite(recurrence: MacRepeatPayload(
+            frequency: frequency,
+            interval: interval,
+            byWeekday: frequency == "weekly" ? weekdays.sorted() : [],
+            byMonthday: frequency == "monthly" ? monthDay : nil,
+            startDate: MacDue.iso(repeatStart),
+            endDate: repeatEnds ? MacDue.iso(repeatEnd) : nil
+        ))
+    }
+
     private var bucketName: String {
         buckets.first { $0.id == bucketId }?.name ?? "Bucket"
     }
@@ -159,15 +197,11 @@ struct MacDetail: View {
         waiting = task.waitingOn ?? ""
         if let raw = task.attentionDate, let parsed = ISO.date(raw) {
             whenOn = true
-            when = parsed
-            whenTime = parsed
-            timeOn = !MacDay.isDateOnly(parsed, zone: model.user?.timezone)
+            when = withTime(parsed)
         }
         if let raw = task.hardDeadline, let parsed = ISO.date(raw) {
             deadlineOn = true
-            deadline = parsed
-            deadlineTime = parsed
-            deadlineTimeOn = !MacDay.isDateOnly(parsed, zone: model.user?.timezone)
+            deadline = withTime(parsed)
         }
         importance = task.importance ?? "medium"
         effort = task.effort ?? ""
@@ -177,6 +211,20 @@ struct MacDetail: View {
             if bucketId.isEmpty, let home = buckets.first(where: \.isDefault) ?? buckets.first {
                 bucketId = home.id
             }
+            struct Loaded: Decodable { var recurrenceRule: MacRepeat? }
+            if let full: Loaded = try? await model.api.get("tasks/\(task.id)"), let rule = full.recurrenceRule {
+                repeats = true
+                frequency = rule.frequency
+                interval = max(1, rule.interval)
+                weekdays = Set(rule.byWeekday)
+                monthDay = rule.byMonthday ?? 1
+                if let start = MacRepeatPhrase.day(rule.startDate) { repeatStart = start }
+                if let end = rule.endDate.flatMap(MacRepeatPhrase.day) {
+                    repeatEnds = true
+                    repeatEnd = end
+                }
+            }
+            repeatReady = true
         }
     }
 
@@ -189,8 +237,8 @@ struct MacDetail: View {
             effort: effort.isEmpty ? nil : effort,
             bucketId: bucketId.isEmpty ? nil : bucketId,
             waitingOn: waiting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : waiting.trimmingCharacters(in: .whitespacesAndNewlines),
-            attentionDate: whenOn ? ISO.string(MacDay.combine(day: when, time: timeOn ? whenTime : nil)) : nil,
-            hardDeadline: deadlineOn ? ISO.string(MacDay.combine(day: deadline, time: deadlineTimeOn ? deadlineTime : nil)) : nil,
+            attentionDate: whenOn ? ISO.string(when) : nil,
+            hardDeadline: deadlineOn ? ISO.string(deadline) : nil,
             deadlineSource: deadlineOn ? "explicit" : nil,
             clearWhen: !whenOn,
             clearDeadline: !deadlineOn,
@@ -204,6 +252,9 @@ struct MacDetail: View {
         }
         do {
             let _: MacTask = try await model.api.patch("tasks/\(task.id)", body: body)
+            if repeatReady {
+                let _: MacTask = try await model.api.patch("tasks/\(task.id)", body: repeatBody)
+            }
             await model.reload()
             onDone()
         } catch {

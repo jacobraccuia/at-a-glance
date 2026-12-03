@@ -388,7 +388,7 @@ describe("Phase 1 core flows", () => {
     expect(res.body.executed[0].taskTitle).toBe("water the fern");
   });
 
-  it("keeps every open task in today, tomorrow, next week, or later", async () => {
+  it("keeps every open task in past, today, tomorrow, next week, or later", async () => {
     const today = new Date().toISOString().slice(0, 10);
     const shift = (days: number) => {
       const [y, m, d] = today.split("-").map(Number);
@@ -416,8 +416,12 @@ describe("Phase 1 core flows", () => {
     expect(nextWeek.body.tasks.find((t: { id: string }) => t.id === soon)).toBeTruthy();
     expect(nextWeek.body.tasks.find((t: { id: string }) => t.id === far)).toBeFalsy();
 
+    const pastView = await agent.get("/api/tasks?view=past");
+    expect(pastView.body.tasks.find((t: { id: string }) => t.id === past)).toBeTruthy();
+    expect(pastView.body.tasks.find((t: { id: string }) => t.id === far)).toBeFalsy();
+
     const later = await agent.get("/api/tasks?view=later");
-    expect(later.body.tasks.find((t: { id: string }) => t.id === past)).toBeTruthy();
+    expect(later.body.tasks.find((t: { id: string }) => t.id === past)).toBeFalsy();
     expect(later.body.tasks.find((t: { id: string }) => t.id === far)).toBeTruthy();
 
     const moved = await agent.post(`/api/tasks/${past}/horizon`).send({ horizon: "tomorrow" });

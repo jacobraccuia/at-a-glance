@@ -2,9 +2,16 @@ import Foundation
 
 enum MacAPIError: LocalizedError {
     case message(String)
+    case http(Int, String)
+
+    var status: Int? {
+        if case .http(let code, _) = self { return code }
+        return nil
+    }
+
     var errorDescription: String? {
         switch self {
-        case .message(let text): return text
+        case .message(let text), .http(_, let text): return text
         }
     }
 }
@@ -59,7 +66,7 @@ final class MacAPI {
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await fetch(request)
         try check(response, data: data, allowEmpty: true)
     }
 
@@ -72,7 +79,7 @@ final class MacAPI {
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await fetch(request)
         try check(response, data: data, allowEmpty: false)
         if data.isEmpty {
             throw MacAPIError.message("Could not read the server response.")
@@ -97,15 +104,31 @@ final class MacAPI {
         }
         if (200..<300).contains(http.statusCode) { return }
         if allowEmpty, http.statusCode == 204 { return }
-        throw MacAPIError.message(Self.readable(data, status: http.statusCode))
+        throw MacAPIError.http(http.statusCode, Self.readable(data, status: http.statusCode))
+    }
+
+    private func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.data(for: request)
+        } catch let error as URLError {
+            if error.code == .cancelled { throw error }
+            if error.code == .timedOut {
+                throw MacAPIError.message("The server didn’t answer. Try again.")
+            }
+            throw MacAPIError.message("No connection.")
+        }
     }
 
     private static func readable(_ data: Data, status: Int) -> String {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        if status == 502 || status == 503 || status == 504 || raw.contains("failed to respond") {
+            return "The server didn’t answer. Try again."
+        }
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let error = obj["error"] as? String, !error.isEmpty {
             return error
         }
-        let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return HTTPURLResponse.localizedString(forStatusCode: status) }
         return text.count > 180 ? String(text.prefix(180)) : text
     }

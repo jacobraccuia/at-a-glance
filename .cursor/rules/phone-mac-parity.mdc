@@ -1,0 +1,17 @@
+---
+description: Keep the iPhone app and the Mac app on the same product behavior
+alwaysApply: true
+---
+
+# Phone and Mac stay in parity
+
+Taskr has two clients: `ios/Taskr` and `macos/TaskrMac`. A person uses both. Same account showing the same tasks is not parity. The controls and the behavior have to match.
+
+When a turn changes a list, account setting, meeting control, offline behavior, stats, bucket action, When, Deadline, or notification on one client, do the same on the other before saying it is done. Rebuild the Mac app when Mac code changes. Install on the phone when iPhone code changes.
+
+Leave these on one platform:
+
+- iPhone only: Live Activity, lock-screen actions, the phone install step.
+- Mac only: menu bar, Dock icon, floating window, Sparkle updates.
+
+Shared server behavior stays one API. Do not push to GitHub unless asked.

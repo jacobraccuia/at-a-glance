@@ -8,6 +8,17 @@ export function getCurrentDateInTimeZone(tz: string, now: Date = new Date()): st
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(now); // "YYYY-MM-DD"
 }
 
+/** True when tz is an IANA zone the runtime can use. A bad value must not replace the saved zone. */
+export function validTimeZone(tz: string): boolean {
+  if (!tz || tz.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Weekday name (e.g. "Tuesday") for a YYYY-MM-DD date string, timezone-agnostic
  *  since the date string is already a resolved local calendar date. */
 export function getWeekdayName(dateStr: string): string {

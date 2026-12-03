@@ -1,7 +1,7 @@
 import { useSearchParams } from "react-router-dom";
 import { TaskBoard, type BoardView } from "../components/TaskBoard";
 
-const VIEWS = new Set<BoardView>(["today", "tomorrow", "nextWeek", "later", "all"]);
+const VIEWS = new Set<BoardView>(["past", "today", "tomorrow", "nextWeek", "later", "all"]);
 
 export function AllTasksPage() {
   const [params] = useSearchParams();

@@ -3,7 +3,9 @@ import SwiftUI
 struct TaskBoardView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.palette) private var palette
+    @Environment(\.scenePhase) private var scenePhase
     @Binding var view: BoardView
+    @Binding var accountOpen: Bool
     /// Last payload per view. A tab switch paints this, then refreshes behind it.
     private struct BoardCache {
         var tasks: [TaskItem] = []
@@ -20,9 +22,16 @@ struct TaskBoardView: View {
     @State private var filtersOpen = false
     @State private var searchOpen = false
     @State private var error: String?
+    /// Set when the saved list is older than 5 minutes and the refresh failed.
+    @State private var staleNote: String?
     @State private var detail: TaskItem?
     @State private var recentOpen = false
-    @AppStorage("taskr.doneOpen") private var doneOpen = true
+    @State private var pulse: TaskPulse?
+    @State private var followUps: [ReviewCandidate] = []
+    @State private var followUpsOpen = false
+    /// Starts shut. Opening shows a short page, then more as that page reaches the screen.
+    @State private var doneOpen = false
+    @State private var doneLimit = 10
 
     private var tasks: [TaskItem] {
         let loaded = shown.tasks
@@ -79,7 +88,7 @@ struct TaskBoardView: View {
     private var tomorrowPendingOccurrences: [TaskOccurrence] {
         tomorrowOccurrences.filter { $0.status == .pending && inSpot($0.task?.bucketId) }
     }
-    /// Everything, stacked Today → Tomorrow → Upcoming → Later. Tomorrow stays even when empty.
+    /// Everything, stacked Past → Today → Tomorrow → Upcoming → Later. Past hides when empty. Tomorrow stays.
     private struct HorizonStack: Identifiable {
         let horizon: BoardView
         let tasks: [TaskItem]
@@ -87,22 +96,36 @@ struct TaskBoardView: View {
     }
 
     private var horizonStacks: [HorizonStack] {
-        let order: [BoardView] = [.today, .tomorrow, .nextWeek, .later]
+        let order: [BoardView] = [.past, .today, .tomorrow, .nextWeek, .later]
         return order.compactMap { horizon in
             let rows = pending.filter { place(of: $0) == horizon }
-            if rows.isEmpty && horizon != .tomorrow { return nil }
+            if horizon == .past, rows.isEmpty, pastOccurrences.isEmpty { return nil }
+            if rows.isEmpty && horizon != .tomorrow && horizon != .past { return nil }
             return HorizonStack(horizon: horizon, tasks: rows)
         }
     }
 
-    /// Same windows as the server: attention date, else deadline. No date, a past date, or past Upcoming is Later.
+    private var pastOccurrences: [TaskOccurrence] {
+        guard view == .all else { return [] }
+        return occurrences.filter { $0.status == .pending && inSpot($0.task?.bucketId) }
+    }
+
+    /// Same windows as the server. Attention date, else deadline. Before today is Past. No date, or past Upcoming, is Later.
     private func place(of task: TaskItem) -> BoardView {
         let raw = task.attentionDate ?? task.hardDeadline
         guard let raw, let instant = ISO8601.date(raw) else { return .later }
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: model.user?.timezone ?? "") ?? .current
+        cal.timeZone = .current
         let day = cal.startOfDay(for: instant)
         let today = cal.startOfDay(for: Date())
+        if day < today, let rule = task.recurrenceRule, let next = RepeatPhrase.nextDate(rule, from: today) {
+            return bucket(next, today: today, cal: cal)
+        }
+        return bucket(day, today: today, cal: cal)
+    }
+
+    private func bucket(_ day: Date, today: Date, cal: Calendar) -> BoardView {
+        if day < today { return .past }
         if day == today { return .today }
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: today), day == tomorrow { return .tomorrow }
         guard let upcomingStart = cal.date(byAdding: .day, value: 2, to: today) else { return .later }
@@ -120,13 +143,26 @@ struct TaskBoardView: View {
         return occurrences.filter { $0.status == .completed && inSpot($0.task?.bucketId) }
     }
 
+    private var doneTaskSlice: [TaskItem] { Array(finishedHere.prefix(doneLimit)) }
+    private var doneOccurrenceSlice: [TaskOccurrence] {
+        Array(finishedOccurrences.prefix(max(0, doneLimit - finishedHere.count)))
+    }
+    private var doneHasMore: Bool {
+        doneTaskSlice.count + doneOccurrenceSlice.count < finishedHere.count + finishedOccurrences.count
+    }
+
     /// Finished tasks sit in their own card. Hide finished does not remove it.
     @ViewBuilder
     private var doneBucket: some View {
         if !finishedHere.isEmpty || !finishedOccurrences.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.22)) { doneOpen.toggle() }
+                    if doneOpen {
+                        doneOpen = false
+                    } else {
+                        doneLimit = 10
+                        doneOpen = true
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
@@ -142,15 +178,24 @@ struct TaskBoardView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.muted)
                             .rotationEffect(.degrees(doneOpen ? 0 : -90))
+                            .animation(.easeOut(duration: 0.2), value: doneOpen)
                     }
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 if doneOpen {
-                    ForEach(finishedHere) { task in
+                    ForEach(doneTaskSlice) { task in
                         TaskRowView(task: task, place: view == .all ? place(of: task) : view, onChange: { await reload() }, onOpen: { detail = task })
                     }
-                    ForEach(finishedOccurrences) { item in
+                    ForEach(doneOccurrenceSlice) { item in
                         OccurrenceRowView(occurrence: item, onChange: { await reload() })
+                    }
+                    if doneHasMore {
+                        Color.clear
+                            .frame(height: 1)
+                            .onAppear { doneLimit += 10 }
                     }
                 }
             }
@@ -176,10 +221,35 @@ struct TaskBoardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 titleRow
+                if !showingArchive && !followUps.isEmpty {
+                    Button {
+                        followUpsOpen = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "tray.full")
+                            Text(followUps.count == 1 ? "1 pending task" : "\(followUps.count) pending tasks")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(palette.accentSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
                 if showingArchive {
                     ArchiveList()
                 } else {
-                    if let error {
+                    if view == .today, let pulse, pulse.available {
+                        PulseCard(pulse: pulse)
+                    }
+                    if let staleNote {
+                        Text(staleNote).font(.footnote).foregroundStyle(palette.muted)
+                    } else if let error {
                         Text(error).font(.footnote).foregroundStyle(palette.danger)
                     }
                     if !hasRows {
@@ -190,15 +260,23 @@ struct TaskBoardView: View {
                             Text("Nothing here.").foregroundStyle(palette.muted)
                         }
                         ForEach(Array(horizonStacks.enumerated()), id: \.element.id) { index, stack in
-                            Text(stack.horizon.label)
-                                .font(.headline)
-                                .padding(.top, index == 0 ? 4 : 16)
-                            if stack.tasks.isEmpty {
-                                Text(stack.horizon == .tomorrow ? "Nothing for tomorrow." : "Nothing here.")
+                            if stack.horizon == .tomorrow, stack.tasks.isEmpty {
+                                Text("Nothing for tomorrow.")
+                                    .font(.subheadline)
                                     .foregroundStyle(palette.muted)
-                            }
-                            ForEach(stack.tasks) { task in
-                                TaskRowView(task: task, place: stack.horizon, onChange: { await reload() }, onOpen: { show(task) })
+                                    .padding(.top, index == 0 ? 4 : 8)
+                            } else if !stack.tasks.isEmpty || (stack.horizon == .past && !pastOccurrences.isEmpty) {
+                                Text(stack.horizon.label)
+                                    .font(.headline)
+                                    .padding(.top, index == 0 ? 4 : 16)
+                                ForEach(stack.tasks) { task in
+                                    TaskRowView(task: task, place: stack.horizon, onChange: { await reload() }, onOpen: { show(task) })
+                                }
+                                if stack.horizon == .past {
+                                    ForEach(pastOccurrences) { item in
+                                        OccurrenceRowView(occurrence: item, onChange: { await reload() })
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -230,7 +308,20 @@ struct TaskBoardView: View {
             .padding(.bottom, 200)
             .animation(nil, value: view)
         }
+        .onAppear { hydrate() }
         .task(id: loadKey) { await reload() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await refreshFollowUps() }
+        }
+        .sheet(isPresented: $followUpsOpen) {
+            PendingFollowUpsSheet {
+                await refreshFollowUps()
+                await reload()
+            }
+            .environmentObject(model)
+            .environment(\.palette, palette)
+        }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: model.pendingTaskId) { await openPending() }
         .onChange(of: model.bucketSpot) { _, _ in syncTint() }
@@ -347,8 +438,8 @@ struct TaskBoardView: View {
                         .frame(minWidth: 260)
                         .presentationCompactAdaptation(.popover)
                 }
-                NavigationLink {
-                    AccountView()
+                Button {
+                    accountOpen = true
                 } label: {
                     Image(systemName: "person.circle")
                         .font(.title3)
@@ -358,6 +449,7 @@ struct TaskBoardView: View {
                         .clipShape(Circle())
                         .overlay(Circle().stroke(palette.border))
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Account")
             }
             HStack {
@@ -450,7 +542,39 @@ struct TaskBoardView: View {
     }
 
     private func reload() async {
+        hydrate()
+        async let follow: Void = refreshFollowUps()
         await load(view, search: search, status: statusFilter, sibling: true)
+        _ = await follow
+    }
+
+    private func refreshFollowUps() async {
+        guard let rows: [ReviewCandidate] = try? await model.api.get("integrations/candidates?pending=1") else { return }
+        followUps = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+    }
+
+    /// Paint the last saved Today and Everything lists before the network answers.
+    private func hydrate() {
+        for target in [BoardView.today, BoardView.all] {
+            let key = cacheKey(for: target, search: "", status: "")
+            guard store[key] == nil, let file = LocalBoard.loadSnap(view: target.rawValue) else { continue }
+            var snap = BoardCache()
+            snap.tasks = file.tasks
+            snap.occurrences = file.occurrences
+            snap.tomorrowTasks = file.tomorrowTasks
+            snap.tomorrowOccurrences = file.tomorrowOccurrences
+            snap.finished = file.finished
+            store[key] = snap
+            if target == view, buckets.isEmpty {
+                buckets = file.buckets
+            }
+        }
+    }
+
+    /// The zone the phone is in. Sent on the request. Not saved on the account.
+    private func zoned(_ path: String) -> String {
+        let zone = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+        return path + (path.contains("?") ? "&" : "?") + "tz=\(zone)"
     }
 
     /// Writes one view's cache. The screen keeps the previous list until this returns.
@@ -458,7 +582,7 @@ struct TaskBoardView: View {
         let key = cacheKey(for: target, search: targetSearch, status: targetStatus)
         let gen = (fetchGen[key] ?? 0) + 1
         fetchGen[key] = gen
-        var query = ["view": target.rawValue]
+        var query = ["view": target.rawValue, "tz": TimeZone.current.identifier]
         if !targetSearch.isEmpty { query["search"] = targetSearch }
         if target == .all && !targetStatus.isEmpty { query["status"] = targetStatus }
         let qs = query.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0.value)" }.joined(separator: "&")
@@ -470,9 +594,12 @@ struct TaskBoardView: View {
                 snap.occurrences = payload.occurrences
             } else {
                 snap.tasks = try await model.api.get("tasks?\(qs)")
+                if target == .all, let past: TodayPayload = try? await model.api.get(zoned("tasks?view=past")) {
+                    snap.occurrences = past.occurrences.filter { $0.status == .pending }
+                }
             }
             let nextBuckets: [Bucket] = try await model.api.get("buckets")
-            if target == .today, let soon: TodayPayload = try? await model.api.get("tasks?view=tomorrow") {
+            if target == .today, let soon: TodayPayload = try? await model.api.get(zoned("tasks?view=tomorrow")) {
                 snap.tomorrowTasks = soon.tasks
                 snap.tomorrowOccurrences = soon.occurrences
             }
@@ -480,13 +607,28 @@ struct TaskBoardView: View {
                 snap.finished = (try? await model.api.get("tasks?status=completed")) ?? []
             }
             guard fetchGen[key] == gen else { return }
+            if target == .today, let next: TaskPulse = try? await model.api.get(zoned("stats")) {
+                pulse = next
+            }
             store[key] = snap
+            if targetSearch.isEmpty && targetStatus.isEmpty && (target == .today || target == .all) {
+                LocalBoard.saveSnap(LocalBoard.Snap(
+                    savedAt: Date(),
+                    tasks: snap.tasks,
+                    occurrences: snap.occurrences,
+                    tomorrowTasks: snap.tomorrowTasks,
+                    tomorrowOccurrences: snap.tomorrowOccurrences,
+                    finished: snap.finished,
+                    buckets: nextBuckets
+                ), view: target.rawValue)
+            }
             model.sweepAdds(Set(snap.tasks.map(\.id) + snap.tomorrowTasks.map(\.id) + snap.finished.map(\.id)))
             let visible = target == view && targetSearch == search && targetStatus == statusFilter
             if visible {
                 buckets = nextBuckets
                 syncTint()
                 error = nil
+                staleNote = nil
                 if target == .today {
                     TodayGlance.publish(tasks: snap.tasks, occurrences: snap.occurrences, accentHex: model.accentHex)
                 }
@@ -508,7 +650,17 @@ struct TaskBoardView: View {
         } catch {
             if let url = error as? URLError, url.code == .cancelled { return }
             guard fetchGen[key] == gen, target == view else { return }
-            self.error = error.localizedDescription
+            if store[key] != nil {
+                self.error = nil
+                if let file = LocalBoard.loadSnap(view: target.rawValue), LocalBoard.isStale(file.savedAt) {
+                    staleNote = "Out of date"
+                } else {
+                    staleNote = nil
+                }
+            } else {
+                staleNote = nil
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -529,6 +681,76 @@ struct TaskBoardView: View {
     }
 }
 
+private struct PulseCard: View {
+    @Environment(\.palette) private var palette
+    let pulse: TaskPulse
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Stats")
+                .font(.headline)
+                .foregroundStyle(palette.ink)
+            HStack(alignment: .top, spacing: 12) {
+                cell("Made", value: "\(pulse.made)", note: "\(pulse.madeThisWeek) this week", tint: palette.ink)
+                cell("Solved", value: "\(pulse.solved)", note: "\(pulse.solvedThisWeek) this week", tint: palette.success)
+            }
+            HStack(alignment: .top, spacing: 12) {
+                cell("Typical", value: typical.value, note: typical.note, tint: palette.ink)
+                cell("Versus due", value: due.value, note: due.note, tint: due.tint)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border))
+    }
+
+    private func cell(_ label: String, value: String, note: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.muted)
+            Text(value)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(tint)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+            Text(note)
+                .font(.caption)
+                .foregroundStyle(palette.muted)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var typical: (value: String, note: String) {
+        guard let minutes = pulse.typicalSolveMinutes else { return ("—", "Finish one") }
+        if minutes < 1 { return ("Under 1 min", "to finish") }
+        return (Self.span(minutes), "to finish")
+    }
+
+    private var due: (value: String, note: String, tint: Color) {
+        guard pulse.dueCompared > 0, let median = pulse.dueMedianMinutes else {
+            return ("—", "No due date yet", palette.ink)
+        }
+        let note = pulse.dueEarly == 0 && pulse.dueLate == 0
+            ? "On the day"
+            : "\(pulse.dueEarly) early · \(pulse.dueLate) late"
+        if abs(median) < 1 { return ("On time", note, palette.ink) }
+        if median < 0 { return ("\(Self.span(-median)) early", note, palette.success) }
+        return ("\(Self.span(median)) late", note, palette.danger)
+    }
+
+    private static func span(_ minutes: Int) -> String {
+        if minutes < 60 { return minutes == 1 ? "1 min" : "\(minutes) min" }
+        let hours = minutes / 60
+        if hours < 24 { return hours == 1 ? "1 hour" : "\(hours) hours" }
+        let days = hours / 24
+        return days == 1 ? "1 day" : "\(days) days"
+    }
+}
+
 struct TaskDetailSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -542,17 +764,22 @@ struct TaskDetailSheet: View {
     @State private var waiting: String = ""
     @State private var whenOn = false
     @State private var when = Date()
-    @State private var timeOn = false
-    @State private var whenTime = Date()
     @State private var deadlineOn = false
     @State private var deadline = Date()
-    @State private var deadlineTimeOn = false
-    @State private var deadlineTime = Date()
     @State private var importance: Importance = .medium
     @State private var effort = ""
     @State private var bucketId: String = ""
     @State private var liveOn = false
     @State private var liveNote: String?
+    @State private var repeats = false
+    @State private var repeatReady = false
+    @State private var frequency = "weekly"
+    @State private var interval = 1
+    @State private var weekdays: Set<Int> = []
+    @State private var monthDay = 1
+    @State private var repeatStart = Date()
+    @State private var repeatEnds = false
+    @State private var repeatEnd = Date()
 
     var body: some View {
         NavigationStack {
@@ -567,31 +794,64 @@ struct TaskDetailSheet: View {
                             .lineLimit(2...5)
                     }
                     card {
-                        HStack(alignment: .firstTextBaseline) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("When")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.muted)
-                                Text(whenOn ? DayStamp.phrase(when, time: timeOn ? whenTime : nil) : "No day")
-                                    .font(.title3.weight(.semibold))
-                            }
-                            Spacer(minLength: 12)
-                            Toggle("Day", isOn: $whenOn)
+                        detailRow("Due Date") {
+                            Toggle("Due Date", isOn: $whenOn)
                                 .labelsHidden()
                         }
                         if whenOn {
-                            DatePicker("Day", selection: $when, displayedComponents: .date)
+                            DatePicker("Due Date", selection: $when, displayedComponents: [.date, .hourAndMinute])
                                 .labelsHidden()
-                            detailRow("Time") {
-                                if timeOn {
-                                    DatePicker("Time", selection: $whenTime, displayedComponents: .hourAndMinute)
-                                        .labelsHidden()
-                                } else {
-                                    Text("None").foregroundStyle(palette.muted)
-                                }
-                                Toggle("Time", isOn: $timeOn)
-                                    .labelsHidden()
+                        }
+                        divider
+                        detailRow("Deadline") {
+                            Toggle("Deadline", isOn: $deadlineOn)
+                                .labelsHidden()
+                        }
+                        if deadlineOn {
+                            DatePicker("Deadline", selection: $deadline, displayedComponents: [.date, .hourAndMinute])
+                                .labelsHidden()
+                        }
+                        divider
+                        detailRow("Repeats") {
+                            Toggle("Repeats", isOn: $repeats).labelsHidden()
+                        }
+                        if repeats {
+                            Stepper(value: $interval, in: 1...52) {
+                                Text(interval == 1 ? "Every" : "Every \(interval)")
                             }
+                            Picker("How often", selection: $frequency) {
+                                Text("Days").tag("daily")
+                                Text("Weeks").tag("weekly")
+                                Text("Months").tag("monthly")
+                            }
+                            .pickerStyle(.segmented)
+                            if frequency == "weekly" {
+                                HStack(spacing: 6) {
+                                    ForEach(0..<7, id: \.self) { day in
+                                        let on = weekdays.contains(day)
+                                        Button(RepeatPhrase.names[day]) {
+                                            if on { weekdays.remove(day) } else { weekdays.insert(day) }
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.vertical, 6)
+                                        .frame(maxWidth: .infinity)
+                                        .background(on ? palette.accent : palette.bg)
+                                        .foregroundStyle(on ? Color.white : palette.ink)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                }
+                            }
+                            if frequency == "monthly" {
+                                Stepper("On day \(monthDay)", value: $monthDay, in: 1...31)
+                            }
+                            DatePicker("Starts", selection: $repeatStart, displayedComponents: .date)
+                            Toggle("Ends", isOn: $repeatEnds)
+                            if repeatEnds {
+                                DatePicker("Until", selection: $repeatEnd, displayedComponents: .date)
+                            }
+                            Text("The time comes from Due Date. A date with no time does not turn red.")
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
                         }
                     }
                     card {
@@ -635,25 +895,6 @@ struct TaskDetailSheet: View {
                             TextField("Who or what", text: $waiting)
                                 .multilineTextAlignment(.trailing)
                         }
-                        divider
-                        detailRow("Deadline") {
-                            Toggle("Deadline", isOn: $deadlineOn)
-                                .labelsHidden()
-                        }
-                        if deadlineOn {
-                            DatePicker("Deadline day", selection: $deadline, displayedComponents: .date)
-                                .labelsHidden()
-                            detailRow("Deadline time") {
-                                if deadlineTimeOn {
-                                    DatePicker("Deadline time", selection: $deadlineTime, displayedComponents: .hourAndMinute)
-                                        .labelsHidden()
-                                } else {
-                                    Text("None").foregroundStyle(palette.muted)
-                                }
-                                Toggle("Deadline time", isOn: $deadlineTimeOn)
-                                    .labelsHidden()
-                            }
-                        }
                     }
                     card {
                         Button {
@@ -692,13 +933,13 @@ struct TaskDetailSheet: View {
                 }
             }
             .task { await load() }
-            .onChange(of: timeOn) { _, on in
-                guard on, DayStamp.isDateOnly(whenTime, accountTimeZone: model.user?.timezone) else { return }
-                whenTime = DayStamp.at(hour: 9, on: when)
+            .onChange(of: whenOn) { _, on in
+                guard on else { return }
+                when = withTime(when)
             }
-            .onChange(of: deadlineTimeOn) { _, on in
-                guard on, DayStamp.isDateOnly(deadlineTime, accountTimeZone: model.user?.timezone) else { return }
-                deadlineTime = DayStamp.at(hour: 9, on: deadline)
+            .onChange(of: deadlineOn) { _, on in
+                guard on else { return }
+                deadline = withTime(deadline)
             }
         }
     }
@@ -727,6 +968,11 @@ struct TaskDetailSheet: View {
         .font(.subheadline)
     }
 
+    /// A day with no time of day opens at 9:00, so the picker is one When and not midnight.
+    private func withTime(_ date: Date) -> Date {
+        DayStamp.isDateOnly(date, accountTimeZone: model.user?.timezone) ? DayStamp.at(hour: 9, on: date) : date
+    }
+
     private var bucketName: String {
         buckets.first { $0.id == bucketId }?.name ?? "Bucket"
     }
@@ -738,15 +984,11 @@ struct TaskDetailSheet: View {
         waiting = task.waitingOn ?? ""
         if let raw = task.attentionDate, let parsed = ISO8601.date(raw) {
             whenOn = true
-            when = parsed
-            whenTime = parsed
-            timeOn = !DayStamp.isDateOnly(parsed, accountTimeZone: model.user?.timezone)
+            when = withTime(parsed)
         }
         if let raw = task.hardDeadline, let parsed = ISO8601.date(raw) {
             deadlineOn = true
-            deadline = parsed
-            deadlineTime = parsed
-            deadlineTimeOn = !DayStamp.isDateOnly(parsed, accountTimeZone: model.user?.timezone)
+            deadline = withTime(parsed)
         }
         importance = task.importance
         effort = task.effort?.rawValue ?? ""
@@ -756,6 +998,20 @@ struct TaskDetailSheet: View {
             bucketId = home.id
         }
         liveOn = TaskActivity.isRunning(task.id)
+        struct Loaded: Decodable { var recurrenceRule: RecurrenceRule? }
+        if let full: Loaded = try? await model.api.get("tasks/\(task.id)"), let rule = full.recurrenceRule {
+            repeats = true
+            frequency = rule.frequency
+            interval = max(1, rule.interval)
+            weekdays = Set(rule.byWeekday)
+            monthDay = rule.byMonthday ?? 1
+            if let start = RepeatPhrase.day(rule.startDate) { repeatStart = start }
+            if let end = rule.endDate.flatMap(RepeatPhrase.day) {
+                repeatEnds = true
+                repeatEnd = end
+            }
+        }
+        repeatReady = true
     }
 
     private func remove() async {
@@ -786,13 +1042,29 @@ struct TaskDetailSheet: View {
             effort: effort.isEmpty ? nil : effort,
             bucketId: bucketId.isEmpty ? nil : bucketId,
             waitingOn: waiting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : waiting.trimmingCharacters(in: .whitespacesAndNewlines),
-            attentionDate: whenOn ? ISO8601.string(DayStamp.combine(day: when, time: timeOn ? whenTime : nil)) : nil,
-            hardDeadline: deadlineOn ? ISO8601.string(DayStamp.combine(day: deadline, time: deadlineTimeOn ? deadlineTime : nil)) : nil,
+            attentionDate: whenOn ? ISO8601.string(when) : nil,
+            hardDeadline: deadlineOn ? ISO8601.string(deadline) : nil,
             deadlineSource: deadlineOn ? "explicit" : nil
         )
         let _: TaskItem? = try? await model.api.patch("tasks/\(task.id)", body: body)
+        if repeatReady {
+            let _: TaskItem? = try? await model.api.patch("tasks/\(task.id)", body: repeatBody)
+        }
         await onChange()
         dismiss()
+    }
+
+    private var repeatBody: RepeatWrite {
+        guard repeats else { return RepeatWrite(recurrence: nil) }
+        let days = frequency == "weekly" ? weekdays.sorted() : []
+        return RepeatWrite(recurrence: RepeatPayload(
+            frequency: frequency,
+            interval: interval,
+            byWeekday: days,
+            byMonthday: frequency == "monthly" ? monthDay : nil,
+            startDate: RepeatPhrase.iso(repeatStart),
+            endDate: repeatEnds ? RepeatPhrase.iso(repeatEnd) : nil
+        ))
     }
 
     private func toggleLive() async {

@@ -95,6 +95,15 @@ bucketsRouter.post("/:id/archive", async (req, res) => {
   res.json(updated);
 });
 
+bucketsRouter.delete("/:id", async (req, res) => {
+  const userId = req.session.userId!;
+  const bucket = await prisma.bucket.findFirst({ where: { id: req.params.id, userId } });
+  if (!bucket) return res.status(404).json({ error: "Bucket not found" });
+  if (bucket.isDefault) return res.status(400).json({ error: "This bucket stays. Rename it instead." });
+  await prisma.bucket.delete({ where: { id: bucket.id } });
+  res.json({ ok: true });
+});
+
 bucketsRouter.post("/:id/unarchive", async (req, res) => {
   const userId = req.session.userId!;
   const bucket = await prisma.bucket.findFirst({ where: { id: req.params.id, userId } });

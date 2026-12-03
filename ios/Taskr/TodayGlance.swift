@@ -64,7 +64,8 @@ struct TodayGlance: Codable {
     static func refresh(api: APIClient, accentHex: String) async {
         SessionShare.persist()
         do {
-            let today: TodayPayload = try await api.get("tasks?view=today")
+            let zone = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+            let today: TodayPayload = try await api.get("tasks?view=today&tz=\(zone)")
             publish(tasks: today.tasks, occurrences: today.occurrences, accentHex: accentHex)
         } catch {
             await MorningNudge.reschedule(read())

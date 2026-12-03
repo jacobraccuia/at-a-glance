@@ -38,7 +38,8 @@ struct MacGlance: Codable {
 
     private static func fetch() async -> MacGlance? {
         guard let header = UserDefaults(suiteName: group)?.string(forKey: "cookie"), !header.isEmpty else { return nil }
-        guard let url = URL(string: apiBase + "/tasks?view=today") else { return nil }
+        let zone = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+        guard let url = URL(string: apiBase + "/tasks?view=today&tz=\(zone)") else { return nil }
         var request = URLRequest(url: url)
         request.setValue(header, forHTTPHeaderField: "Cookie")
         guard let (data, response) = try? await URLSession.shared.data(for: request),

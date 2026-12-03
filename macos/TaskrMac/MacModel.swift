@@ -1,6 +1,6 @@
 import Foundation
 
-struct MacUser: Decodable {
+struct MacUser: Codable {
     let id: String
     let email: String
     let displayName: String
@@ -16,7 +16,7 @@ struct MacUser: Decodable {
     let boardSet: Bool?
 }
 
-struct MacBucket: Decodable, Identifiable, Hashable {
+struct MacBucket: Codable, Identifiable, Hashable {
     let id: String
     var name: String
     var color: String?
@@ -37,9 +37,19 @@ struct MacBucket: Decodable, Identifiable, Hashable {
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         archivedAt = try c.decodeIfPresent(String.self, forKey: .archivedAt)
     }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(color, forKey: .color)
+        try c.encode(sortOrder, forKey: .sortOrder)
+        try c.encode(isDefault, forKey: .isDefault)
+        try c.encodeIfPresent(archivedAt, forKey: .archivedAt)
+    }
 }
 
-struct MacTask: Decodable, Identifiable {
+struct MacTask: Codable, Identifiable {
     let id: String
     var title: String
     var notes: String?
@@ -54,6 +64,9 @@ struct MacTask: Decodable, Identifiable {
     var waitingOn: String?
     var completedAt: String?
     var createdAt: String?
+    var snoozedUntil: String?
+    var recurrenceRuleId: String?
+    var recurrenceRule: MacRepeat?
 
     init(id: String, title: String, status: String) {
         self.id = id
@@ -70,14 +83,61 @@ struct MacTask: Decodable, Identifiable {
         self.waitingOn = nil
         self.completedAt = nil
         self.createdAt = nil
+        self.snoozedUntil = nil
+        self.recurrenceRuleId = nil
+        self.recurrenceRule = nil
     }
 }
 
-struct MacOccurrence: Decodable, Identifiable {
+struct MacRepeat: Codable {
+    var frequency: String
+    var interval: Int
+    var byWeekday: [Int]
+    var byMonthday: Int?
+    var startDate: String
+    var endDate: String?
+}
+
+struct MacOccurrence: Codable, Identifiable {
     let id: String
     let taskId: String
+    var occurrenceDate: String?
     var status: String
     var task: MacTask?
+}
+
+struct MacPulse: Decodable {
+    var available: Bool
+    var made: Int
+    var madeThisWeek: Int
+    var solved: Int
+    var solvedThisWeek: Int
+    var typicalSolveMinutes: Int?
+    var dueCompared: Int
+    var dueEarly: Int
+    var dueOnTime: Int
+    var dueLate: Int
+    var dueMedianMinutes: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case made, madeThisWeek, solved, solvedThisWeek, typicalSolveMinutes
+        case dueCompared, dueEarly, dueOnTime, dueLate, dueMedianMinutes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = c.contains(.made)
+        made = try c.decodeIfPresent(Int.self, forKey: .made) ?? 0
+        madeThisWeek = try c.decodeIfPresent(Int.self, forKey: .madeThisWeek) ?? 0
+        solved = try c.decodeIfPresent(Int.self, forKey: .solved) ?? 0
+        solvedThisWeek = try c.decodeIfPresent(Int.self, forKey: .solvedThisWeek) ?? 0
+        typicalSolveMinutes = try c.decodeIfPresent(Int.self, forKey: .typicalSolveMinutes)
+        dueCompared = try c.decodeIfPresent(Int.self, forKey: .dueCompared) ?? 0
+        dueEarly = try c.decodeIfPresent(Int.self, forKey: .dueEarly) ?? 0
+        dueOnTime = try c.decodeIfPresent(Int.self, forKey: .dueOnTime) ?? 0
+        dueLate = try c.decodeIfPresent(Int.self, forKey: .dueLate) ?? 0
+        dueMedianMinutes = try c.decodeIfPresent(Int.self, forKey: .dueMedianMinutes)
+    }
 }
 
 struct TodayPayload: Decodable {
@@ -86,7 +146,7 @@ struct TodayPayload: Decodable {
 }
 
 enum SideList: String, CaseIterable, Identifiable {
-    case today, tomorrow, nextWeek, later, all
+    case past, today, tomorrow, nextWeek, later, all
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -94,16 +154,18 @@ enum SideList: String, CaseIterable, Identifiable {
         case .tomorrow: return "Tomorrow"
         case .nextWeek: return "Upcoming"
         case .later: return "Later"
+        case .past: return "Past"
         case .all: return "Everything"
         }
     }
 }
 
 enum Horizon: String, CaseIterable, Identifiable {
-    case today, tomorrow, nextWeek, later
+    case past, today, tomorrow, nextWeek, later
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .past: return "Past"
         case .today: return "Today"
         case .tomorrow: return "Tomorrow"
         case .nextWeek: return "Upcoming"
@@ -138,51 +200,79 @@ final class MacModel: ObservableObject {
     @Published var finished: [MacTask] = []
     @Published var archived: [MacTask] = []
     @Published var openCount: Int?
+    @Published var followUps: [MacReviewCandidate] = []
+    @Published var pulse: MacPulse?
     @Published var error: String?
     @Published var note: String?
     @Published var talkOpen = false
+    /// Task a notification or calendar link asked to open.
+    @Published var incoming: MacTask?
     /// Typed tasks shown before the server answers.
     @Published var localAdds: [MacLocalAdd] = []
 
     func restore() async {
         hideWork = UserDefaults.standard.bool(forKey: "taskr.hideWork")
         hideFinished = UserDefaults.standard.bool(forKey: "taskr.hideFinished")
-        if user == nil {
-            user = try? await api.get("auth/me")
+        if let saved = MacDisk.loadAccount() {
+            user = saved
+        }
+        do {
+            let fresh: MacUser = try await api.get("auth/me")
+            keep(fresh)
+        } catch {
+            if (error as? MacAPIError)?.status == 401 {
+                MacDisk.clear()
+                user = nil
+                tasks = []
+                finished = []
+            }
         }
         adoptBoard()
+        if tasks.isEmpty, let snap = MacDisk.loadSnap(view: list.rawValue) {
+            apply(snap)
+        }
         booting = false
         if user != nil { await reload() }
     }
 
+    private func keep(_ account: MacUser) {
+        if MacDisk.loadAccount()?.id != account.id { MacDisk.clearBoards() }
+        user = account
+        MacDisk.saveAccount(account)
+    }
+
     func login(email: String, password: String) async throws {
-        user = try await api.post("auth/login", body: ["email": email, "password": password])
+        let fresh: MacUser = try await api.post("auth/login", body: ["email": email, "password": password])
+        keep(fresh)
         adoptBoard()
         await reload()
     }
 
     func register(email: String, password: String, displayName: String) async throws {
-        user = try await api.post("auth/register", body: [
+        let fresh: MacUser = try await api.post("auth/register", body: [
             "email": email,
             "password": password,
             "displayName": displayName,
             "timezone": TimeZone.current.identifier,
         ])
+        keep(fresh)
         adoptBoard()
         await reload()
     }
 
     func loginWithGoogle(idToken: String) async throws {
-        user = try await api.post("auth/google", body: [
+        let fresh: MacUser = try await api.post("auth/google", body: [
             "idToken": idToken,
             "timezone": TimeZone.current.identifier,
         ])
+        keep(fresh)
         adoptBoard()
         await reload()
     }
 
     func guest() async throws {
-        user = try await api.post("auth/guest", body: ["timezone": TimeZone.current.identifier])
+        let fresh: MacUser = try await api.post("auth/guest", body: ["timezone": TimeZone.current.identifier])
+        keep(fresh)
         adoptBoard()
         await reload()
     }
@@ -191,6 +281,8 @@ final class MacModel: ObservableObject {
         try? await api.discard("auth/logout")
         HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
         GlanceStore.clear()
+        MacDisk.clear()
+        Task { await MacAlerts.clear() }
         user = nil
         tasks = []
         occurrences = []
@@ -295,6 +387,13 @@ final class MacModel: ObservableObject {
         )
         guard let saved: MacUser = try? await api.patch("auth/preferences", body: body) else { return }
         user = saved
+        MacDisk.saveAccount(saved)
+    }
+
+    /// The zone this Mac is in. Sent on the request. Not saved on the account.
+    private func zoned(_ path: String) -> String {
+        let zone = TimeZone.current.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+        return path + (path.contains("?") ? "&" : "?") + "tz=\(zone)"
     }
 
     func reload() async {
@@ -307,20 +406,24 @@ final class MacModel: ObservableObject {
                 await refreshGlance()
                 return
             }
-            var query = ["view": list.rawValue]
+            var query = ["view": list.rawValue, "tz": TimeZone.current.identifier]
             if !search.isEmpty { query["search"] = search }
             if list == .all, !statusFilter.isEmpty { query["status"] = statusFilter }
             let qs = query.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0.value)" }.joined(separator: "&")
             if list == .all {
                 tasks = try await api.get("tasks?\(qs)")
-                occurrences = []
+                if let past: TodayPayload = try? await api.get(zoned("tasks?view=past")) {
+                    occurrences = past.occurrences.filter { $0.status != "completed" }
+                } else {
+                    occurrences = []
+                }
                 tomorrowTasks = []
                 tomorrowOccurrences = []
             } else {
                 let page: TodayPayload = try await api.get("tasks?\(qs)")
                 tasks = page.tasks
                 occurrences = page.occurrences
-                if list == .today, let soon: TodayPayload = try? await api.get("tasks?view=tomorrow") {
+                if list == .today, let soon: TodayPayload = try? await api.get(zoned("tasks?view=tomorrow")) {
                     tomorrowTasks = soon.tasks
                     tomorrowOccurrences = soon.occurrences
                 } else {
@@ -329,6 +432,21 @@ final class MacModel: ObservableObject {
                 }
             }
             finished = statusFilter == "completed" ? [] : ((try? await api.get("tasks?status=completed")) ?? [])
+            if list == .today, let next: MacPulse = try? await api.get(zoned("stats")), next.available {
+                pulse = next
+            }
+            await refreshFollowUps()
+            if search.isEmpty && statusFilter.isEmpty && (list == .today || list == .all) {
+                MacDisk.saveSnap(MacDisk.Snap(
+                    savedAt: Date(),
+                    tasks: tasks,
+                    occurrences: occurrences,
+                    tomorrowTasks: tomorrowTasks,
+                    tomorrowOccurrences: tomorrowOccurrences,
+                    finished: finished,
+                    buckets: buckets
+                ), view: list.rawValue)
+            }
             let seen = Set(tasks.map(\.id) + tomorrowTasks.map(\.id) + finished.map(\.id))
             localAdds.removeAll { add in
                 if let sid = add.serverId, seen.contains(sid) { return true }
@@ -337,15 +455,38 @@ final class MacModel: ObservableObject {
             error = nil
             await refreshGlance()
         } catch {
-            self.error = error.localizedDescription
+            if tasks.isEmpty, let snap = MacDisk.loadSnap(view: list.rawValue) {
+                apply(snap)
+            }
+            if let snap = MacDisk.loadSnap(view: list.rawValue), MacDisk.isStale(snap.savedAt), !tasks.isEmpty {
+                self.error = "Out of date"
+            } else if !tasks.isEmpty {
+                self.error = nil
+            } else {
+                self.error = error.localizedDescription
+            }
         }
+    }
+
+    func refreshFollowUps() async {
+        guard let rows: [MacReviewCandidate] = try? await api.get("integrations/candidates?pending=1") else { return }
+        followUps = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+    }
+
+    private func apply(_ snap: MacDisk.Snap) {
+        tasks = snap.tasks
+        occurrences = snap.occurrences
+        tomorrowTasks = snap.tomorrowTasks
+        tomorrowOccurrences = snap.tomorrowOccurrences
+        finished = snap.finished
+        if buckets.isEmpty { buckets = snap.buckets }
     }
 
     func move(_ task: MacTask, horizon: String, label: String) async {
         guard !task.id.hasPrefix("local-") else { return }
-        struct Body: Encodable { let horizon: String }
+        struct Body: Encodable { let horizon: String; let tz: String }
         do {
-            try await api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon))
+            try await api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon, tz: TimeZone.current.identifier))
             let back = ["today", "tomorrow", "nextWeek", "later"].contains(place(task).rawValue) ? place(task).rawValue : nil
             MacRecent.add(taskId: task.id, title: task.title, action: "Moved to \(label)", horizon: back, reopen: false)
             await reload()
@@ -389,7 +530,7 @@ final class MacModel: ObservableObject {
         let today: TodayPayload
         if list == .today, search.isEmpty {
             today = TodayPayload(tasks: tasks, occurrences: occurrences)
-        } else if let fresh: TodayPayload = try? await api.get("tasks?view=today") {
+        } else if let fresh: TodayPayload = try? await api.get(zoned("tasks?view=today")) {
             today = fresh
         } else {
             return
@@ -398,6 +539,12 @@ final class MacModel: ObservableObject {
             + today.occurrences.filter { $0.status == "pending" }.compactMap { $0.task?.title }
         openCount = openTitles.count
         GlanceStore.publish(titles: openTitles)
+        await MacAlerts.sync(api: api, zone: user?.timezone, todayCount: openTitles.count, todayFirst: openTitles.first)
+    }
+
+    func reveal(_ id: String) async {
+        guard let task: MacTask = try? await api.get("tasks/\(id)") else { return }
+        incoming = task
     }
 
     func toggle(_ task: MacTask) async {
@@ -504,14 +651,21 @@ final class MacModel: ObservableObject {
         }
     }
 
-    /// Same windows as the phone: attention date, else deadline. No date or a past date is Later.
+    /// Same windows as the phone. Before today is Past. No date, or past Upcoming, is Later.
     private func place(_ task: MacTask) -> Horizon {
         let raw = task.attentionDate ?? task.hardDeadline
         guard let raw, let instant = ISO.date(raw) else { return .later }
         let cal = Calendar.current
         let day = cal.startOfDay(for: instant)
         let today = cal.startOfDay(for: Date())
-        if day < today { return .later }
+        if day < today, let rule = task.recurrenceRule, let next = MacRepeatPhrase.nextDate(rule, from: today) {
+            return bucket(next, today: today, cal: cal)
+        }
+        return bucket(day, today: today, cal: cal)
+    }
+
+    private func bucket(_ day: Date, today: Date, cal: Calendar) -> Horizon {
+        if day < today { return .past }
         if day == today { return .today }
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: today), day == tomorrow { return .tomorrow }
         guard let upcomingStart = cal.date(byAdding: .day, value: 2, to: today) else { return .later }

@@ -29,8 +29,15 @@ struct TaskrApp: App {
                     TalkLaunch.consume()
                     MorningNudge.install { action, id in
                         if action == UNNotificationDismissActionIdentifier { return }
+                        if action == "snoozed" {
+                            Task {
+                                model.boardRevision += 1
+                                await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+                            }
+                            return
+                        }
                         if action == DueAlerts.completeAction, let id, !id.isEmpty {
-                            Task { await completeFromAlert(id) }
+                            Task { await refreshAfterComplete(id) }
                             return
                         }
                         if action == "talk" {
@@ -69,15 +76,8 @@ struct TaskrApp: App {
         await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
     }
 
-    private func completeFromAlert(_ id: String) async {
-        let done: Bool
-        do {
-            try await model.api.postVoid("tasks/\(id)/complete")
-            done = true
-        } catch {
-            done = await LiveTaskRemote.complete(id)
-        }
-        guard done else { return }
+    /// The lock-screen action already saved the complete. This only updates the open board.
+    private func refreshAfterComplete(_ id: String) async {
         await LiveTaskControls.end(taskId: id)
         model.boardRevision += 1
         await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)

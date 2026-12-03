@@ -279,8 +279,31 @@ struct TaskrMacApp: App {
                     if !Dockless.didOpen {
                         Dockless.didOpen = true
                         GoogleAuth.configure()
+                        MacAlerts.install { notice in
+                            switch notice {
+                            case .open(let id):
+                                present()
+                                Task { await model.reveal(id) }
+                            case .talk:
+                                present()
+                                model.talkOpen = true
+                            case .changed:
+                                Task { await model.reload() }
+                            }
+                        }
                         present()
                     }
+                }
+                .onOpenURL { url in
+                    guard url.scheme == "taskr", url.host == "task" else { return }
+                    let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    guard !id.isEmpty else { return }
+                    present()
+                    Task { await model.reveal(id) }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                    guard let window = note.object as? NSWindow, window.title == "Taskr" else { return }
+                    MacAlerts.noteOpened()
                 }
                 .onChange(of: model.openCount) { _, count in
                     MenuBarIcon.shared.setCount(count)

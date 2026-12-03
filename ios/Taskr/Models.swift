@@ -61,6 +61,16 @@ struct TaskItem: Codable, Identifiable {
     var snoozedUntil: String?
     var completedAt: String?
     var createdAt: String?
+    var recurrenceRule: RecurrenceRule? = nil
+}
+
+struct RecurrenceRule: Codable {
+    var frequency: String
+    var interval: Int
+    var byWeekday: [Int]
+    var byMonthday: Int?
+    var startDate: String
+    var endDate: String?
 }
 
 enum OccurrenceStatus: String, Codable {
@@ -80,6 +90,41 @@ struct TaskOccurrence: Codable, Identifiable {
 struct TodayPayload: Codable {
     let tasks: [TaskItem]
     let occurrences: [TaskOccurrence]
+}
+
+/// Fun counts from /stats. `available` is false on a server that only has the old weekly total.
+struct TaskPulse: Decodable {
+    var available: Bool
+    var made: Int
+    var madeThisWeek: Int
+    var solved: Int
+    var solvedThisWeek: Int
+    var typicalSolveMinutes: Int?
+    var dueCompared: Int
+    var dueEarly: Int
+    var dueOnTime: Int
+    var dueLate: Int
+    var dueMedianMinutes: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case made, madeThisWeek, solved, solvedThisWeek, typicalSolveMinutes
+        case dueCompared, dueEarly, dueOnTime, dueLate, dueMedianMinutes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = c.contains(.made)
+        made = try c.decodeIfPresent(Int.self, forKey: .made) ?? 0
+        madeThisWeek = try c.decodeIfPresent(Int.self, forKey: .madeThisWeek) ?? 0
+        solved = try c.decodeIfPresent(Int.self, forKey: .solved) ?? 0
+        solvedThisWeek = try c.decodeIfPresent(Int.self, forKey: .solvedThisWeek) ?? 0
+        typicalSolveMinutes = try c.decodeIfPresent(Int.self, forKey: .typicalSolveMinutes)
+        dueCompared = try c.decodeIfPresent(Int.self, forKey: .dueCompared) ?? 0
+        dueEarly = try c.decodeIfPresent(Int.self, forKey: .dueEarly) ?? 0
+        dueOnTime = try c.decodeIfPresent(Int.self, forKey: .dueOnTime) ?? 0
+        dueLate = try c.decodeIfPresent(Int.self, forKey: .dueLate) ?? 0
+        dueMedianMinutes = try c.decodeIfPresent(Int.self, forKey: .dueMedianMinutes)
+    }
 }
 
 enum PersonalityMark {
@@ -246,7 +291,7 @@ enum ISO8601 {
 }
 
 enum BoardView: String, CaseIterable, Identifiable {
-    case today, tomorrow, nextWeek, later, all
+    case past, today, tomorrow, nextWeek, later, all
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -254,6 +299,7 @@ enum BoardView: String, CaseIterable, Identifiable {
         case .tomorrow: return "Tomorrow"
         case .nextWeek: return "Upcoming"
         case .later: return "Later"
+        case .past: return "Past"
         case .all: return "Everything"
         }
     }

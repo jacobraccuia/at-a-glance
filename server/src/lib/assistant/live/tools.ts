@@ -68,7 +68,7 @@ function str(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-function horizon(value: unknown): HorizonName | null {
+function horizon(value: unknown): Exclude<HorizonName, "past"> | null {
   if (value === "today" || value === "tomorrow" || value === "nextWeek" || value === "later") return value;
   return null;
 }

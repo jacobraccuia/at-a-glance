@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import { useAuth } from "../auth/AuthContext";
 import { api } from "../api/client";
 import type { Bucket, Task, TaskOccurrence, TaskStatus, TodayViewResponse } from "../api/types";
 import {
@@ -19,10 +18,10 @@ import { TaskRow } from "./TaskRow";
 import { OccurrenceRow } from "./OccurrenceRow";
 import { QuickCapture } from "./QuickCapture";
 
-export type BoardView = "today" | "tomorrow" | "nextWeek" | "later" | "all";
+export type BoardView = "past" | "today" | "tomorrow" | "nextWeek" | "later" | "all";
 export type MoveHorizon = "today" | "tomorrow" | "nextWeek" | "later";
 
-const DATED_VIEWS = new Set<BoardView>(["today", "tomorrow", "nextWeek", "later"]);
+const DATED_VIEWS = new Set<BoardView>(["past", "today", "tomorrow", "nextWeek", "later"]);
 
 interface Props {
   /** Initial view — page can lock one, or user can switch. */
@@ -35,6 +34,7 @@ interface Props {
 const ARCHIVE_SPOT = "__archive";
 
 const VIEW_LABELS: { id: BoardView; label: string }[] = [
+  { id: "past", label: "Past" },
   { id: "today", label: "Today" },
   { id: "tomorrow", label: "Tomorrow" },
   { id: "nextWeek", label: "Upcoming" },
@@ -42,7 +42,8 @@ const VIEW_LABELS: { id: BoardView; label: string }[] = [
   { id: "all", label: "Everything" },
 ];
 
-const HORIZON_STACKS: { id: MoveHorizon; label: string }[] = [
+const HORIZON_STACKS: { id: MoveHorizon | "past"; label: string }[] = [
+  { id: "past", label: "Past" },
   { id: "today", label: "Today" },
   { id: "tomorrow", label: "Tomorrow" },
   { id: "nextWeek", label: "Upcoming" },
@@ -79,7 +80,7 @@ function seedSnap(view: BoardView, search: string, status: string): BoardSnap | 
   }
   if (view === "all") {
     const rows: Task[] = [];
-    for (const name of ["today", "tomorrow", "nextWeek", "later"] as const) {
+    for (const name of ["past", "today", "tomorrow", "nextWeek", "later"] as const) {
       const snap = boardSnaps.get(snapKey(name, "", ""));
       if (!snap) continue;
       rows.push(...snap.tasks, ...snap.tomorrowTasks);
@@ -98,9 +99,9 @@ function warmSnap(view: BoardView) {
   const gen = (snapGen.get(key) ?? 0) + 1;
   snapGen.set(key, gen);
   const tasksReq = DATED_VIEWS.has(view)
-    ? api.get<TodayViewResponse>(`/tasks?view=${view}`)
-    : api.get<Task[]>(`/tasks?view=${view}`);
-  const tomorrowReq = view === "today" ? api.get<TodayViewResponse>("/tasks?view=tomorrow") : Promise.resolve(null);
+    ? api.get<TodayViewResponse>(tasksPath({ view }))
+    : api.get<Task[]>(tasksPath({ view }));
+  const tomorrowReq = view === "today" ? api.get<TodayViewResponse>(tasksPath({ view: "tomorrow" })) : Promise.resolve(null);
   Promise.all([tasksReq, tomorrowReq])
     .then(([body, soon]) => {
       if (snapGen.get(key) !== gen) return;
@@ -117,8 +118,16 @@ function warmSnap(view: BoardView) {
     .catch(() => undefined);
 }
 
+function hereZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function tasksPath(query: Record<string, string>): string {
+  const params = new URLSearchParams({ ...query, tz: hereZone() });
+  return `/tasks?${params.toString()}`;
+}
+
 export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [view, setView] = useState<BoardView>(initialView);
@@ -178,12 +187,13 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
     const params = new URLSearchParams({ view });
     if (search) params.set("search", search);
     if (view === "all" && statusFilter) params.set("status", statusFilter);
+    params.set("tz", hereZone());
 
     const tasksReq = DATED_VIEWS.has(view)
       ? api.get<TodayViewResponse>(`/tasks?${params.toString()}`)
       : api.get<Task[]>(`/tasks?${params.toString()}`);
     const tomorrowReq =
-      view === "today" ? api.get<TodayViewResponse>("/tasks?view=tomorrow") : Promise.resolve(null);
+      view === "today" ? api.get<TodayViewResponse>(tasksPath({ view: "tomorrow" })) : Promise.resolve(null);
 
     Promise.all([tasksReq, tomorrowReq])
       .then(([body, soon]) => {
@@ -279,7 +289,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
     load(true);
   }
   async function moveHorizon(t: Task, horizon: MoveHorizon) {
-    await api.post(`/tasks/${t.id}/horizon`, { horizon });
+    await api.post(`/tasks/${t.id}/horizon`, { horizon, tz: hereZone() });
     load(true);
   }
   async function archiveTask(t: Task) {
@@ -297,7 +307,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
   }
   async function putBack(row: RecentRow) {
     if (row.undo.kind === "reopen") await api.post(`/tasks/${row.taskId}/reopen`);
-    else await api.post(`/tasks/${row.taskId}/horizon`, { horizon: row.undo.horizon });
+    else await api.post(`/tasks/${row.taskId}/horizon`, { horizon: row.undo.horizon, tz: hereZone() });
     dropRecent(row.id);
     setRecent(readRecent());
     load(true);
@@ -315,7 +325,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
   const visible = hideDone ? scoped.filter((t) => t.status !== "completed") : scoped;
   const listed = view === "today" ? visible.filter((t) => t.status === "active") : visible;
   const pending = listed;
-  const zone = user?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = hereZone();
   const horizonGroups = HORIZON_STACKS.map((group) => ({
     ...group,
     tasks: pending.filter((task) => taskPlace(task, zone) === group.id),
@@ -507,8 +517,11 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
       {view === "all" ? (
         horizonGroups.map((group) => (
           <section key={group.id} className="horizon-stack">
+            {group.tasks.length === 0 ? (
+              <p className="muted">Nothing for tomorrow.</p>
+            ) : (
+              <>
             <h2>{group.label}</h2>
-            {group.tasks.length === 0 && <p className="muted">Nothing for tomorrow.</p>}
             <ul className="task-list">
               {group.tasks.map((t) => (
                 <TaskRow
@@ -528,6 +541,8 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
                 />
               ))}
             </ul>
+              </>
+            )}
           </section>
         ))
       ) : (
@@ -546,7 +561,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
             showBucket={spot !== ""}
             onDetailsSaved={() => load(true)}
             startDetailsOpen={focusTaskId === t.id}
-            place={view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later" ? view : "today"}
+            place={view === "past" || view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later" ? view : "today"}
           />
         ))}
         {(view === "today" ? pendingOccurrences.filter((o) => o.status === "pending") : pendingOccurrences).map((o) => (
@@ -661,14 +676,15 @@ function shiftDay(iso: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
-/** Attention date, else deadline. No date, a past date, or a date after Upcoming is Later. */
-function taskPlace(task: Task, timeZone: string): MoveHorizon {
+/** Attention date, else deadline. Before today is Past. No date, or a date after Upcoming, is Later. */
+function taskPlace(task: Task, timeZone: string): MoveHorizon | "past" {
   const raw = task.attentionDate ?? task.hardDeadline;
   if (!raw) return "later";
   const instant = new Date(raw);
   if (Number.isNaN(instant.getTime())) return "later";
   const day = calendarDay(instant, timeZone);
   const today = calendarDay(new Date(), timeZone);
+  if (day < today) return "past";
   if (day === today) return "today";
   if (day === shiftDay(today, 1)) return "tomorrow";
   const start = shiftDay(today, 2);

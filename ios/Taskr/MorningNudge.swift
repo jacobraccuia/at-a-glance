@@ -139,18 +139,35 @@ final class NudgeDelegate: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// UI work inside this callback, before the system is done handing off the tap, aborts the app.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         let info = response.notification.request.content.userInfo
         let id = (info["taskId"] as? String) ?? (info["easyId"] as? String)
         let action = response.actionIdentifier
-        await MainActor.run {
-            if let onAction {
-                onAction(action, id)
-            } else {
-                pending = (action, id)
+        let title = response.notification.request.content.title
+        if action == UNNotificationDismissActionIdentifier {
+            completionHandler()
+            return
+        }
+        Task {
+            var delivered = action
+            if let id, !id.isEmpty, DueAlerts.snoozeActions.contains(action) {
+                await DueAlerts.snoozeFromLock(action: action, taskId: id, title: title)
+                delivered = "snoozed"
+            } else if action == DueAlerts.completeAction, let id, !id.isEmpty {
+                await DueAlerts.completeFromLock(taskId: id)
+            }
+            completionHandler()
+            await MainActor.run {
+                if let onAction {
+                    onAction(delivered, id)
+                } else {
+                    pending = (delivered, id)
+                }
             }
         }
     }

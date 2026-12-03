@@ -80,12 +80,12 @@ struct RecentMovesSheet: View {
     }
 
     private func undo(_ row: RecentMove) async {
-        struct Body: Encodable { let horizon: String }
+        struct Body: Encodable { let horizon: String; let tz: String }
         do {
             if row.reopen {
                 try await model.api.postVoid("tasks/\(row.taskId)/reopen")
             } else if let horizon = row.horizon {
-                try await model.api.postVoid("tasks/\(row.taskId)/horizon", body: Body(horizon: horizon))
+                try await model.api.postVoid("tasks/\(row.taskId)/horizon", body: Body(horizon: horizon, tz: TimeZone.current.identifier))
             }
             RecentMoves.remove(row.id)
             rows = RecentMoves.all()

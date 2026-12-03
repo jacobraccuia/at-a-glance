@@ -9,6 +9,7 @@ import { generateOccurrenceDates } from "../lib/recurrence.js";
 import {
   addDaysToDateString,
   getCurrentDateInTimeZone,
+  validTimeZone,
   getUpcomingWeekdayOffsets,
   getWeekdayName,
   dateAtMinutes,
@@ -345,8 +346,10 @@ tasksRouter.get("/", async (req, res) => {
   const excludeName = typeof req.query.excludeBucketName === "string" ? req.query.excludeBucketName : "";
 
   const clock = await getUserClock(userId);
-  const today = getCurrentDateInTimeZone(clock.tz);
-  const windows = horizonWindows(today, clock.tz, clock.weekStartsOn);
+  const asked = typeof req.query.tz === "string" ? req.query.tz : "";
+  const tz = validTimeZone(asked) ? asked : clock.tz;
+  const today = getCurrentDateInTimeZone(tz);
+  const windows = horizonWindows(today, tz, clock.weekStartsOn);
 
   const archivedView = view === "archived";
   const baseWhere: Record<string, unknown> = { userId, archivedAt: archivedView ? { not: null } : null };
@@ -377,7 +380,7 @@ tasksRouter.get("/", async (req, res) => {
     return res.json(tasks);
   }
 
-  if (view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later") {
+  if (view === "past" || view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later") {
     const horizon = view as HorizonName;
     const now = new Date();
     const bucketAnd = Array.isArray(baseWhere.AND) ? (baseWhere.AND as object[]) : [];
@@ -394,6 +397,11 @@ tasksRouter.get("/", async (req, res) => {
       .filter((task) => classifyTask(task, windows) === horizon)
       .sort((a, b) => {
         if (horizon === "later") return b.createdAt.getTime() - a.createdAt.getTime();
+        if (horizon === "past") {
+          const aTime = (a.attentionDate ?? a.hardDeadline)?.getTime() ?? 0;
+          const bTime = (b.attentionDate ?? b.hardDeadline)?.getTime() ?? 0;
+          return bTime - aTime;
+        }
         const aTime = (a.attentionDate ?? a.hardDeadline)?.getTime() ?? 0;
         const bTime = (b.attentionDate ?? b.hardDeadline)?.getTime() ?? 0;
         return aTime - bTime;
@@ -418,7 +426,7 @@ tasksRouter.get("/", async (req, res) => {
         status: "pending",
         task: { ...baseWhere, status: "active", recurrenceRuleId: { not: null } },
       },
-      include: { task: { include: { bucket: true } } },
+      include: { task: { include: { bucket: true, recurrenceRule: true } } },
       orderBy: { occurrenceDate: "asc" },
     });
     const completedOccurrences =
@@ -429,7 +437,7 @@ tasksRouter.get("/", async (req, res) => {
               occurrenceDate: { gte: windows.todayStart, lte: windows.todayEnd },
               task: { ...baseWhere, status: "active", recurrenceRuleId: { not: null } },
             },
-            include: { task: { include: { bucket: true } } },
+            include: { task: { include: { bucket: true, recurrenceRule: true } } },
             orderBy: { occurrenceDate: "asc" },
           })
         : [];
@@ -451,7 +459,7 @@ tasksRouter.get("/", async (req, res) => {
   const tasks = await prisma.task.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    include: { bucket: true, occurrences: { orderBy: { occurrenceDate: "desc" }, take: 10 } },
+    include: { bucket: true, recurrenceRule: true, occurrences: { orderBy: { occurrenceDate: "desc" }, take: 10 } },
   });
   res.json(tasks);
 });
@@ -482,7 +490,39 @@ const updateTaskSchema = z.object({
   importance: z.enum(["low", "medium", "high"]).optional(),
   effort: z.enum(["low", "medium", "high"]).nullable().optional(),
   waitingOn: z.string().max(500).nullable().optional(),
+  recurrence: recurrenceSchema.nullable().optional(),
 });
+
+async function applyRecurrence(taskId: string, recurrence: z.infer<typeof recurrenceSchema> | null, previousRuleId: string | null) {
+  await prisma.taskOccurrence.deleteMany({ where: { taskId, status: "pending" } });
+  if (!recurrence) {
+    await prisma.task.update({ where: { id: taskId }, data: { recurrenceRuleId: null } });
+    if (previousRuleId) {
+      const stillUsed = await prisma.task.count({ where: { recurrenceRuleId: previousRuleId } });
+      if (stillUsed === 0) await prisma.recurrenceRule.delete({ where: { id: previousRuleId } }).catch(() => undefined);
+    }
+    return;
+  }
+  const rule = await prisma.recurrenceRule.create({
+    data: {
+      frequency: recurrence.frequency,
+      interval: recurrence.interval,
+      byWeekday: recurrence.byWeekday ?? [],
+      byMonthday: recurrence.byMonthday,
+      startDate: new Date(`${recurrence.startDate.slice(0, 10)}T00:00:00Z`),
+      endDate: recurrence.endDate ? new Date(`${recurrence.endDate.slice(0, 10)}T00:00:00Z`) : null,
+    },
+  });
+  await prisma.task.update({
+    where: { id: taskId },
+    data: { recurrenceRuleId: rule.id, status: "active" },
+  });
+  await materializeOccurrences(taskId, rule.id);
+  if (previousRuleId && previousRuleId !== rule.id) {
+    const stillUsed = await prisma.task.count({ where: { recurrenceRuleId: previousRuleId } });
+    if (stillUsed === 0) await prisma.recurrenceRule.delete({ where: { id: previousRuleId } }).catch(() => undefined);
+  }
+}
 
 tasksRouter.patch("/:id", async (req, res) => {
   const parsed = updateTaskSchema.safeParse(req.body);
@@ -494,6 +534,7 @@ tasksRouter.patch("/:id", async (req, res) => {
   if (!task) return res.status(404).json({ error: "Task not found" });
 
   const data: Record<string, unknown> = { ...parsed.data };
+  delete data.recurrence;
   if ("attentionDate" in data) data.attentionDate = data.attentionDate ? new Date(data.attentionDate as string) : null;
   if ("hardDeadline" in data) data.hardDeadline = data.hardDeadline ? new Date(data.hardDeadline as string) : null;
   if ("bucketId" in parsed.data) {
@@ -507,8 +548,15 @@ tasksRouter.patch("/:id", async (req, res) => {
   }
 
   const updated = await prisma.task.update({ where: { id: task.id }, data });
+  if ("recurrence" in parsed.data) {
+    await applyRecurrence(task.id, parsed.data.recurrence ?? null, task.recurrenceRuleId);
+  }
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "updated", payload: parsed.data as Record<string, unknown> });
-  res.json(updated);
+  const full = await prisma.task.findUnique({
+    where: { id: task.id },
+    include: { bucket: true, recurrenceRule: true },
+  });
+  res.json(full ?? updated);
 });
 
 // ---------- Lifecycle actions ----------
@@ -533,11 +581,12 @@ tasksRouter.post("/:id/undo", async (req, res) => {
 
 const horizonSchema = z.object({
   horizon: z.enum(["today", "tomorrow", "nextWeek", "later"]),
+  tz: z.string().min(1).max(100).optional(),
 });
 tasksRouter.post("/:id/horizon", async (req, res) => {
   const parsed = horizonSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const result = await setHorizon(req.session.userId!, req.params.id, parsed.data.horizon);
+  const result = await setHorizon(req.session.userId!, req.params.id, parsed.data.horizon, parsed.data.tz);
   if (!result.ok) return res.status(result.status).json({ error: result.error });
   res.json(result.httpBody);
 });

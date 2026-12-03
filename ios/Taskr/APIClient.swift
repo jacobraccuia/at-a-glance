@@ -2,9 +2,16 @@ import Foundation
 
 enum APIError: LocalizedError {
     case message(String)
+    case http(Int, String)
+
+    var status: Int? {
+        if case .http(let code, _) = self { return code }
+        return nil
+    }
+
     var errorDescription: String? {
         switch self {
-        case .message(let text): return text
+        case .message(let text), .http(_, let text): return text
         }
     }
 }
@@ -55,7 +62,7 @@ final class APIClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(AnyEncodable(json))
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await fetch(request)
         try check(response, data: data, allowEmpty: false)
         SessionShare.persist()
         return data
@@ -70,7 +77,7 @@ final class APIClient {
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await fetch(request)
         try check(response, data: data, allowEmpty: true)
         SessionShare.persist()
     }
@@ -84,7 +91,7 @@ final class APIClient {
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await fetch(request)
         try check(response, data: data, allowEmpty: false)
         SessionShare.persist()
         if data.isEmpty {
@@ -104,14 +111,49 @@ final class APIClient {
         return URL(string: root + trimmed) ?? base
     }
 
+    private func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.data(for: request)
+        } catch let error as URLError {
+            if error.code == .cancelled { throw error }
+            switch error.code {
+            case .timedOut:
+                throw APIError.message("The server didn’t answer. Try again.")
+            default:
+                throw APIError.message("No connection.")
+            }
+        }
+    }
+
     private func check(_ response: URLResponse, data: Data, allowEmpty: Bool) throws {
         guard let http = response as? HTTPURLResponse else {
             throw APIError.message("No response")
         }
         if (200..<300).contains(http.statusCode) { return }
         if allowEmpty, http.statusCode == 204 { return }
-        let text = String(data: data, encoding: .utf8) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-        throw APIError.message(text)
+        throw APIError.http(http.statusCode, Self.readable(status: http.statusCode, data: data))
+    }
+
+    private static func readable(status: Int, data: Data) -> String {
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        if status == 502 || status == 503 || status == 504 || raw.contains("failed to respond") {
+            return "The server didn’t answer. Try again."
+        }
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let error = obj["error"] as? String, !error.isEmpty {
+                return error
+            }
+            if let message = obj["message"] as? String, !message.isEmpty {
+                return message
+            }
+        }
+        if raw.count > 160 || raw.hasPrefix("{") {
+            return HTTPURLResponse.localizedString(forStatusCode: status).capitalized
+        }
+        if raw.isEmpty {
+            return HTTPURLResponse.localizedString(forStatusCode: status).capitalized
+        }
+        return raw
     }
 }
 

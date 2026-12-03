@@ -16,6 +16,8 @@ struct MacAccount: View {
     @State private var memories: [MacMemory] = []
     @State private var usage: MacUsage?
     @State private var error: String?
+    @State private var deleteTarget: MacBucket?
+    @State private var colorSave: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -53,12 +55,13 @@ struct MacAccount: View {
                         .pickerStyle(.segmented)
                         .onChange(of: model.home) { _, _ in model.noteHomeChange() }
                     }
+                    MacNotifications()
                     section("Buckets") {
                         ForEach(buckets) { bucket in
                             HStack {
-                                Circle()
-                                    .fill(Color(hex: bucket.color) ?? palette.muted)
-                                    .frame(width: 10, height: 10)
+                                ColorPicker("Color", selection: colorBinding(bucket), supportsOpacity: false)
+                                    .labelsHidden()
+                                    .frame(width: 28, height: 28)
                                 TextField("Name", text: nameBinding(bucket))
                                     .textFieldStyle(.plain)
                                     .onSubmit {
@@ -66,11 +69,17 @@ struct MacAccount: View {
                                         Task { await rename(bucket, name: current) }
                                     }
                                 if !bucket.isDefault {
-                                    Button(bucket.archivedAt == nil ? "Archive" : "Unarchive") {
-                                        Task { await setArchived(bucket, archived: bucket.archivedAt == nil) }
+                                    Menu {
+                                        Button(bucket.archivedAt == nil ? "Archive" : "Unarchive") {
+                                            Task { await setArchived(bucket, archived: bucket.archivedAt == nil) }
+                                        }
+                                        Button("Delete", role: .destructive) { deleteTarget = bucket }
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .frame(width: 28, height: 28)
                                     }
-                                    .buttonStyle(.plain)
-                                    .font(.caption)
+                                    .menuStyle(.borderlessButton)
+                                    .frame(width: 28)
                                 }
                             }
                         }
@@ -156,6 +165,17 @@ struct MacAccount: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.bg)
         .task { await load() }
+        .alert("Delete this bucket?", isPresented: Binding(
+            get: { deleteTarget != nil },
+            set: { if !$0 { deleteTarget = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                if let bucket = deleteTarget { Task { await remove(bucket) } }
+            }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("Tasks stay. They just won’t be in \(deleteTarget?.name ?? "this bucket").")
+        }
     }
 
     private func load() async {
@@ -200,6 +220,46 @@ struct MacAccount: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func recolor(_ bucket: MacBucket, color: Color) async {
+        let hex = color.hexRGB
+        guard hex.caseInsensitiveCompare(bucket.color ?? "") != .orderedSame else { return }
+        struct Body: Encodable { let color: String }
+        do {
+            let _: MacBucket = try await model.api.patch("buckets/\(bucket.id)", body: Body(color: hex))
+            if let index = buckets.firstIndex(where: { $0.id == bucket.id }) {
+                buckets[index].color = hex
+            }
+            await model.reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func remove(_ bucket: MacBucket) async {
+        deleteTarget = nil
+        do {
+            try await model.api.delete("buckets/\(bucket.id)")
+            await load()
+            await model.reload()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func colorBinding(_ bucket: MacBucket) -> Binding<Color> {
+        Binding(
+            get: { Color(hex: buckets.first { $0.id == bucket.id }?.color ?? bucket.color) ?? palette.muted },
+            set: { next in
+                colorSave?.cancel()
+                colorSave = Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled else { return }
+                    await recolor(bucket, color: next)
+                }
+            }
+        )
     }
 
     private func setArchived(_ bucket: MacBucket, archived: Bool) async {
@@ -279,6 +339,114 @@ struct MacAccount: View {
     }
 }
 
+private struct MacNotifications: View {
+    @EnvironmentObject private var model: MacModel
+    @Environment(\.macColors) private var palette
+    @State private var nudgeOn = MacAlerts.nudgeEnabled
+    @State private var nudgeTime = MacAlerts.nudgeTimeDate
+    @State private var dueOn = MacAlerts.dueEnabled
+    @State private var dueLead = MacAlerts.leadMinutes
+    @State private var defaultOn = MacAlerts.defaultMinutes != nil
+    @State private var defaultTime = MacAlerts.defaultTimeDate
+    @State private var calendarOn = MacAlerts.calendarEnabled
+    @State private var denied = false
+    @State private var calendarDenied = MacAlerts.calendarDenied
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            card("Morning") {
+                Toggle("One nudge", isOn: $nudgeOn)
+                    .onChange(of: nudgeOn) { _, on in
+                        MacAlerts.nudgeEnabled = on
+                        Task { await reschedule() }
+                    }
+                DatePicker("Time", selection: $nudgeTime, displayedComponents: .hourAndMinute)
+                    .onChange(of: nudgeTime) { _, date in
+                        MacAlerts.nudgeMinutes = MacAlerts.minutes(from: date)
+                        Task { await reschedule() }
+                    }
+                Text("One note if Today has something. Quiet if the day is empty, or if you already opened the app.")
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+            card("Alerts") {
+                Toggle("Timed alerts", isOn: $dueOn)
+                    .onChange(of: dueOn) { _, on in
+                        MacAlerts.dueEnabled = on
+                        Task { await reschedule() }
+                    }
+                Picker("Notify", selection: $dueLead) {
+                    ForEach(MacAlerts.leadChoices) { choice in
+                        Text(choice.label).tag(choice.minutes)
+                    }
+                }
+                .onChange(of: dueLead) { _, minutes in
+                    MacAlerts.leadMinutes = minutes
+                    Task { await reschedule() }
+                }
+                Toggle("Default time for a date", isOn: $defaultOn)
+                    .onChange(of: defaultOn) { _, on in
+                        if on {
+                            MacAlerts.defaultMinutes = MacAlerts.defaultMinutes ?? MacAlerts.dayDefaultMinutes
+                            defaultTime = MacAlerts.defaultTimeDate
+                        } else {
+                            MacAlerts.defaultMinutes = nil
+                        }
+                        Task { await reschedule() }
+                    }
+                if defaultOn {
+                    DatePicker("At", selection: $defaultTime, displayedComponents: .hourAndMinute)
+                        .onChange(of: defaultTime) { _, date in
+                            guard defaultOn else { return }
+                            MacAlerts.defaultMinutes = MacAlerts.minutes(from: date)
+                            Task { await reschedule() }
+                        }
+                }
+                Toggle("Taskr calendar", isOn: $calendarOn)
+                    .onChange(of: calendarOn) { _, on in
+                        MacAlerts.calendarEnabled = on
+                        Task { await reschedule() }
+                    }
+                Text("A time of day on a task gets an alert at that time and a calendar event. A date with no time gets an alert at the default time, 9:00 until you change it. The notification can snooze it or mark it done. Calendar changes stay in Calendar.")
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+                if denied {
+                    Text("Notifications are off in Settings.")
+                        .font(.caption)
+                        .foregroundStyle(palette.danger)
+                }
+                if calendarDenied {
+                    Text("Calendar access is off in Settings.")
+                        .font(.caption)
+                        .foregroundStyle(palette.danger)
+                }
+            }
+        }
+        .task {
+            denied = await MacAlerts.notificationsDenied()
+            calendarDenied = MacAlerts.calendarDenied
+        }
+    }
+
+    private func reschedule() async {
+        await MacAlerts.reschedule(api: model.api, zone: model.user?.timezone)
+        denied = await MacAlerts.notificationsDenied()
+        calendarDenied = MacAlerts.calendarDenied
+    }
+
+    private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
+    }
+}
+
 struct MacRecentSheet: View {
     @EnvironmentObject private var model: MacModel
     @Environment(\.macColors) private var palette
@@ -323,12 +491,12 @@ struct MacRecentSheet: View {
     }
 
     private func undo(_ row: MacRecentMove) async {
-        struct Body: Encodable { let horizon: String }
+        struct Body: Encodable { let horizon: String; let tz: String }
         do {
             if row.reopen {
                 try await model.api.postVoid("tasks/\(row.taskId)/reopen")
             } else if let horizon = row.horizon {
-                try await model.api.postVoid("tasks/\(row.taskId)/horizon", body: Body(horizon: horizon))
+                try await model.api.postVoid("tasks/\(row.taskId)/horizon", body: Body(horizon: horizon, tz: TimeZone.current.identifier))
             }
             MacRecent.remove(row.id)
             rows = MacRecent.all()
