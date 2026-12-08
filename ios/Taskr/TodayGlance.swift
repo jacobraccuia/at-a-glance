@@ -10,9 +10,50 @@ struct TodayGlance: Codable {
     var easyId: String?
     var titles: [String]
     var accentHex: String
+    /// Tasks finished today. Zero open and some finished is a completed day.
+    var finished: Int
 
     static let appGroup = "group.app.taskr.ios"
-    static let empty = TodayGlance(day: "", count: 0, easyTitle: nil, easyMinutes: nil, easyId: nil, titles: [], accentHex: "#2f5bd3")
+    static let empty = TodayGlance(day: "", count: 0, easyTitle: nil, easyMinutes: nil, easyId: nil, titles: [], accentHex: "#2f5bd3", finished: 0)
+
+    init(day: String, count: Int, easyTitle: String?, easyMinutes: Int?, easyId: String?, titles: [String], accentHex: String, finished: Int = 0) {
+        self.day = day
+        self.count = count
+        self.easyTitle = easyTitle
+        self.easyMinutes = easyMinutes
+        self.easyId = easyId
+        self.titles = titles
+        self.accentHex = accentHex
+        self.finished = finished
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        day = try c.decodeIfPresent(String.self, forKey: .day) ?? ""
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        easyTitle = try c.decodeIfPresent(String.self, forKey: .easyTitle)
+        easyMinutes = try c.decodeIfPresent(Int.self, forKey: .easyMinutes)
+        easyId = try c.decodeIfPresent(String.self, forKey: .easyId)
+        titles = try c.decodeIfPresent([String].self, forKey: .titles) ?? []
+        accentHex = try c.decodeIfPresent(String.self, forKey: .accentHex) ?? "#2f5bd3"
+        finished = try c.decodeIfPresent(Int.self, forKey: .finished) ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(day, forKey: .day)
+        try c.encode(count, forKey: .count)
+        try c.encodeIfPresent(easyTitle, forKey: .easyTitle)
+        try c.encodeIfPresent(easyMinutes, forKey: .easyMinutes)
+        try c.encodeIfPresent(easyId, forKey: .easyId)
+        try c.encode(titles, forKey: .titles)
+        try c.encode(accentHex, forKey: .accentHex)
+        try c.encode(finished, forKey: .finished)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case day, count, easyTitle, easyMinutes, easyId, titles, accentHex, finished
+    }
 
     static func dayString(_ date: Date = Date()) -> String {
         let formatter = DateFormatter()
@@ -47,6 +88,7 @@ struct TodayGlance: Codable {
         let active = tasks.filter { $0.status == .active }
         let pending = occurrences.filter { $0.status == .pending }
         let titles = Array((active.map(\.title) + pending.compactMap { $0.task?.title }).prefix(3))
+        let done = tasks.filter { $0.status == .completed }.count + occurrences.filter { $0.status == .completed }.count
         let glance = TodayGlance(
             day: dayString(),
             count: active.count + pending.count,
@@ -54,7 +96,8 @@ struct TodayGlance: Codable {
             easyMinutes: nil,
             easyId: active.first?.id ?? pending.first?.taskId,
             titles: titles,
-            accentHex: accentHex
+            accentHex: accentHex,
+            finished: done
         )
         glance.save()
         Task { await MorningNudge.reschedule(glance) }

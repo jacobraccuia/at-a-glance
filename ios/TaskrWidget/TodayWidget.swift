@@ -27,10 +27,17 @@ struct TodayProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<TodayEntry>) -> Void) {
         Task {
             let glance = await TodayGlance.current()
-            let entry = TodayEntry(date: Date(), glance: glance)
-            // Home and lock screen share this timeline. Short ask so a complete on another device shows up soon. iOS may stretch it when the phone is idle.
-            let next = Date().addingTimeInterval(30)
-            completion(Timeline(entries: [entry], policy: .after(next)))
+            let start = Date()
+            if glance.count > 0 {
+                let next = start.addingTimeInterval(30)
+                completion(Timeline(entries: [TodayEntry(date: start, glance: glance)], policy: .after(next)))
+                return
+            }
+            // A new short line every 15 minutes while Today is clear.
+            let entries = (0..<32).map { step in
+                TodayEntry(date: start.addingTimeInterval(Double(step) * 15 * 60), glance: glance)
+            }
+            completion(Timeline(entries: entries, policy: .after(start.addingTimeInterval(8 * 60 * 60))))
         }
     }
 }
@@ -38,6 +45,7 @@ struct TodayProvider: TimelineProvider {
 struct TodayWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let glance: TodayGlance
+    var when: Date = Date()
 
     private var accent: Color { Color(hex: glance.accentHex) ?? Color(red: 0.184, green: 0.357, blue: 0.827) }
 
@@ -51,25 +59,36 @@ struct TodayWidgetView: View {
     private var content: some View {
         switch family {
         case .accessoryCircular:
-            VStack(spacing: 0) {
-                Text("\(glance.count)")
-                    .font(.headline)
-                Text("today")
+            if glance.count == 0 {
+                Text(glance.finished > 0 ? "Done" : quiet)
                     .font(.caption2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.5)
+            } else {
+                VStack(spacing: 0) {
+                    Text("\(glance.count)")
+                        .font(.headline)
+                    Text("today")
+                        .font(.caption2)
+                }
             }
         case .accessoryInline:
             Text(inline)
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Text(headline).font(.headline)
-                Text(detail).font(.caption)
+                if !detail.isEmpty { Text(detail).font(.caption) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .systemMedium:
             VStack(alignment: .leading, spacing: 6) {
                 Text(headline).font(.headline).foregroundStyle(accent)
-                if glance.titles.isEmpty {
-                    Text("Nothing waiting.").foregroundStyle(.secondary)
+                if glance.count == 0 {
+                    if glance.finished > 0 {
+                        Text(quiet).foregroundStyle(.secondary)
+                    }
+                } else if glance.titles.isEmpty {
+                    Text("Open Taskr").foregroundStyle(.secondary)
                 } else {
                     ForEach(glance.titles, id: \.self) { title in
                         Text(title).font(.subheadline).lineLimit(1)
@@ -80,32 +99,43 @@ struct TodayWidgetView: View {
         default:
             VStack(alignment: .leading, spacing: 6) {
                 Text(headline).font(.headline).foregroundStyle(accent)
-                Text(detail).font(.subheadline).lineLimit(3)
+                if !detail.isEmpty {
+                    Text(detail).font(.subheadline).lineLimit(3)
+                }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
+    private var quiet: String { ClearLines.line(finished: glance.finished > 0, at: when) }
+
     private var headline: String {
-        glance.count == 0 ? "Today is clear" : "\(glance.count) today"
+        if glance.count > 0 { return "\(glance.count) today" }
+        if glance.finished > 0 { return "All finished" }
+        return quiet
     }
 
     private var detail: String {
-        if glance.titles.isEmpty { return glance.count == 0 ? "Nothing waiting." : "Open Taskr" }
-        return glance.titles.prefix(2).joined(separator: "\n")
+        if glance.count > 0 {
+            if glance.titles.isEmpty { return "Open Taskr" }
+            return glance.titles.prefix(2).joined(separator: "\n")
+        }
+        if glance.finished > 0 { return quiet }
+        return ""
     }
 
     private var inline: String {
         if let first = glance.titles.first, glance.count > 0 { return "\(glance.count) today · \(first)" }
-        return glance.count == 0 ? "Today is clear" : "\(glance.count) today"
+        if glance.finished > 0 { return "All finished" }
+        return quiet
     }
 }
 
 struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Today", provider: TodayProvider()) { entry in
-            TodayWidgetView(glance: entry.glance)
+            TodayWidgetView(glance: entry.glance, when: entry.date)
         }
         .configurationDisplayName("Today")
         .description("What's on today.")

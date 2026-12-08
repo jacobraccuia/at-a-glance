@@ -6,9 +6,40 @@ struct MacGlance: Codable {
     var count: Int
     var titles: [String]
     var accentHex: String
+    var finished: Int
 
     static let group = "group.app.taskr.mac"
-    static let empty = MacGlance(day: "", count: 0, titles: [], accentHex: "#2F5BD3")
+    static let empty = MacGlance(day: "", count: 0, titles: [], accentHex: "#2F5BD3", finished: 0)
+
+    init(day: String, count: Int, titles: [String], accentHex: String, finished: Int = 0) {
+        self.day = day
+        self.count = count
+        self.titles = titles
+        self.accentHex = accentHex
+        self.finished = finished
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        day = try c.decodeIfPresent(String.self, forKey: .day) ?? ""
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        titles = try c.decodeIfPresent([String].self, forKey: .titles) ?? []
+        accentHex = try c.decodeIfPresent(String.self, forKey: .accentHex) ?? "#2F5BD3"
+        finished = try c.decodeIfPresent(Int.self, forKey: .finished) ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(day, forKey: .day)
+        try c.encode(count, forKey: .count)
+        try c.encode(titles, forKey: .titles)
+        try c.encode(accentHex, forKey: .accentHex)
+        try c.encode(finished, forKey: .finished)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case day, count, titles, accentHex, finished
+    }
     static let apiBase = "https://server-production-1374.up.railway.app/api"
 
     static func read() -> MacGlance {
@@ -48,7 +79,9 @@ struct MacGlance: Codable {
               let today = try? JSONDecoder().decode(WireToday.self, from: data) else { return nil }
         let titles = today.tasks.filter { $0.status != "completed" }.map(\.title)
             + today.occurrences.filter { $0.status == "pending" }.compactMap { $0.task?.title }
-        return MacGlance(day: "", count: titles.count, titles: Array(titles.prefix(6)), accentHex: read().accentHex)
+        let done = today.tasks.filter { $0.status == "completed" }.count
+            + today.occurrences.filter { $0.status == "completed" }.count
+        return MacGlance(day: "", count: titles.count, titles: Array(titles.prefix(6)), accentHex: read().accentHex, finished: done)
     }
 }
 
@@ -85,8 +118,16 @@ struct TodayProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<TodayEntry>) -> Void) {
         Task {
             let glance = await MacGlance.current()
-            let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
-            completion(Timeline(entries: [TodayEntry(date: Date(), glance: glance)], policy: .after(next)))
+            let start = Date()
+            if glance.count > 0 {
+                let next = start.addingTimeInterval(30 * 60)
+                completion(Timeline(entries: [TodayEntry(date: start, glance: glance)], policy: .after(next)))
+                return
+            }
+            let entries = (0..<32).map { step in
+                TodayEntry(date: start.addingTimeInterval(Double(step) * 15 * 60), glance: glance)
+            }
+            completion(Timeline(entries: entries, policy: .after(start.addingTimeInterval(8 * 60 * 60))))
         }
     }
 }
@@ -94,6 +135,7 @@ struct TodayProvider: TimelineProvider {
 struct TodayWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let glance: MacGlance
+    var when: Date = Date()
 
     private var accent: Color { Color(hex: glance.accentHex) ?? Color(red: 0.184, green: 0.357, blue: 0.827) }
 
@@ -109,8 +151,12 @@ struct TodayWidgetView: View {
         case .systemMedium, .systemLarge:
             VStack(alignment: .leading, spacing: 6) {
                 Text(headline).font(.headline).foregroundStyle(accent)
-                if glance.titles.isEmpty {
-                    Text("Nothing waiting.").foregroundStyle(.secondary)
+                if glance.count == 0 {
+                    if glance.finished > 0 {
+                        Text(quiet).foregroundStyle(.secondary)
+                    }
+                } else if glance.titles.isEmpty {
+                    Text("Open Taskr").foregroundStyle(.secondary)
                 } else {
                     let limit = family == .systemLarge ? 6 : 3
                     ForEach(Array(glance.titles.prefix(limit).enumerated()), id: \.offset) { _, title in
@@ -122,24 +168,32 @@ struct TodayWidgetView: View {
         default:
             VStack(alignment: .leading, spacing: 6) {
                 Text(headline).font(.headline).foregroundStyle(accent)
-                Text(glance.titles.first ?? (glance.count == 0 ? "Nothing waiting." : "Open Taskr"))
-                    .font(.subheadline)
-                    .lineLimit(3)
+                if glance.count > 0 {
+                    Text(glance.titles.first ?? "Open Taskr")
+                        .font(.subheadline)
+                        .lineLimit(3)
+                } else if glance.finished > 0 {
+                    Text(quiet).font(.subheadline).lineLimit(3)
+                }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
+    private var quiet: String { ClearLines.line(finished: glance.finished > 0, at: when) }
+
     private var headline: String {
-        glance.count == 0 ? "Today is clear" : "\(glance.count) today"
+        if glance.count > 0 { return "\(glance.count) today" }
+        if glance.finished > 0 { return "All finished" }
+        return quiet
     }
 }
 
 struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Today", provider: TodayProvider()) { entry in
-            TodayWidgetView(glance: entry.glance)
+            TodayWidgetView(glance: entry.glance, when: entry.date)
         }
         .configurationDisplayName("Today")
         .description("What's on today.")

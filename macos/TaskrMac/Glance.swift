@@ -11,14 +11,16 @@ enum GlanceStore {
         var count: Int
         var titles: [String]
         var accentHex: String
+        var finished: Int
     }
 
-    static func publish(titles: [String]) {
+    static func publish(titles: [String], finished: Int) {
         let snap = Snapshot(
             day: dayString(),
             count: titles.count,
             titles: Array(titles.prefix(6)),
-            accentHex: accent
+            accentHex: accent,
+            finished: finished
         )
         if let url = fileURL(), let data = try? JSONEncoder().encode(snap) {
             try? data.write(to: url, options: .atomic)

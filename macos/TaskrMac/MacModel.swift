@@ -537,8 +537,10 @@ final class MacModel: ObservableObject {
         }
         let openTitles = today.tasks.filter { $0.status != "completed" }.map(\.title)
             + today.occurrences.filter { $0.status == "pending" }.compactMap { $0.task?.title }
+        let finished = today.tasks.filter { $0.status == "completed" }.count
+            + today.occurrences.filter { $0.status == "completed" }.count
         openCount = openTitles.count
-        GlanceStore.publish(titles: openTitles)
+        GlanceStore.publish(titles: openTitles, finished: finished)
         await MacAlerts.sync(api: api, zone: user?.timezone, todayCount: openTitles.count, todayFirst: openTitles.first)
     }
 
