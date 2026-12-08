@@ -1,6 +1,6 @@
 import { prisma } from "../../db/client.js";
-import { decryptSecret } from "./crypto.js";
-import { krispAdapter } from "./krisp/adapter.js";
+import { adapterFor } from "./adapters.js";
+import { usableSecret } from "./mail/token.js";
 import { KrispApiError } from "./krisp/client.js";
 import { estimateExtractionUsd, extractCandidates, quoteInSource } from "./extraction.js";
 import { decidePublication, resolvePolicy, parseExclusionRules } from "./policy.js";
@@ -67,15 +67,12 @@ async function processJob(job: Claimed) {
 
   let apiKey: string;
   try {
-    apiKey = decryptSecret({
-      ciphertext: connection.apiKeyCiphertext,
-      iv: connection.apiKeyIv,
-      tag: connection.apiKeyTag,
-    });
+    apiKey = await usableSecret(connection);
   } catch {
     await finishJob(job.id, "failed", { errorCategory: "credential", errorMessage: "Cannot decrypt API key" });
     return;
   }
+  const sourceAdapter = adapterFor(connection.provider);
 
   const monthlyCap = connection.monthlyBudgetUsd ?? Number(process.env.INTEGRATION_MONTHLY_BUDGET_USD ?? "25");
   const spent = await prisma.processingJob.aggregate({
@@ -92,7 +89,7 @@ async function processJob(job: Claimed) {
   }
 
   try {
-    const meta = await krispAdapter.fetchMetadata(apiKey, job.source.providerObjectId);
+    const meta = await sourceAdapter.fetchMetadata(apiKey, job.source.providerObjectId);
     if (meta.stillProcessing) {
       await prisma.sourceRecord.update({
         where: { id: job.sourceId },
@@ -117,7 +114,7 @@ async function processJob(job: Claimed) {
       return;
     }
 
-    const content = await krispAdapter.fetchContent(apiKey, job.source.providerObjectId);
+    const content = await sourceAdapter.fetchContent(apiKey, job.source.providerObjectId);
     if (content.stillProcessing) {
       await scheduleRetry(job.id, "waiting_for_content", "Content not ready", backoffMs(job.attempts, "waiting_for_content"), "waiting_for_content");
       return;

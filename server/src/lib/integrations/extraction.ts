@@ -48,7 +48,7 @@ export async function extractCandidates(input: {
           {
             type: "input_text",
             text: [
-              "Extract concrete follow-through candidates from the meeting text.",
+              "Extract concrete follow-through candidates from this meeting, email, or message.",
               "Return JSON only matching the schema.",
               "A personal action requires evidence the listed identity accepted or was assigned a concrete next step.",
               "Presence, proposing, agreeing, or shared we language is not ownership.",

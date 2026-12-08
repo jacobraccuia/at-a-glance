@@ -70,6 +70,14 @@ private struct IntegrationsSettings: View {
                 MeetingsView()
                     .environmentObject(model)
             }
+            NavigationLink("Gmail") {
+                InboxConnect(provider: "gmail", title: "Gmail", blurb: "Mail you receive can become a draft. Nothing is a task until you add it.")
+                    .environmentObject(model)
+            }
+            NavigationLink("Slack") {
+                InboxConnect(provider: "slack", title: "Slack", blurb: "Messages sent to you can become a draft. Nothing is a task until you add it.")
+                    .environmentObject(model)
+            }
         }
         .navigationTitle("Integrations")
         .navigationBarTitleDisplayMode(.inline)

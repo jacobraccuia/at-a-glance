@@ -21,7 +21,10 @@ drops the Work bucket until you turn it back on.
 The last signed-in account and the last Today and Everything lists stay
 on the device. A save older than 5 minutes says Out of date.
 New follow-ups show as a pending bar. Each integration can send them to
-pending or always create them. A task can repeat. Done starts closed.
+pending or always create them. Gmail and Slack connect the same way once
+their app secrets are set. A task can repeat. Done starts closed.
+An empty Today widget says something warm. A day you finished says you
+finished. A day with nothing on it rotates through a few hundred short lines.
 Every account starts with **Main**. It can be renamed and it cannot be archived.
 Moving a task into a bucket teaches the next similar capture.
 Guest login for phone testing.

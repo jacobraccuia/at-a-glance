@@ -1,4 +1,6 @@
+import AuthenticationServices
 import SwiftUI
+import UIKit
 
 struct IntegrationConnection: Decodable, Identifiable {
     let id: String
@@ -520,6 +522,8 @@ private enum PendingSource {
     static func label(_ provider: String?) -> String? {
         switch provider {
         case "krisp": return "Krisp"
+        case "gmail": return "Gmail"
+        case "slack": return "Slack"
         case nil, "": return nil
         default: return provider
         }
@@ -552,4 +556,172 @@ private struct DeliveryBody: Encodable {
     }
 }
 private struct PauseBody: Encodable { let paused: Bool }
+
+struct InboxConnect: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.palette) private var palette
+    let provider: String
+    let title: String
+    let blurb: String
+    @State private var connection: IntegrationConnection?
+    @State private var error: String?
+    @State private var note: String?
+    @State private var busy = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(blurb)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.muted)
+                if let connection {
+                    Text(connection.paused ? "Paused." : "Connected.")
+                        .font(.subheadline)
+                    Picker("New follow-ups", selection: Binding(
+                        get: { connection.delivery == "create" ? "create" : "pending" },
+                        set: { value in Task { await setDelivery(value) } }
+                    )) {
+                        Text("Send to pending").tag("pending")
+                        Text("Always create").tag("create")
+                    }
+                    .pickerStyle(.segmented)
+                    Button(busy ? "Scanning…" : "Scan recent") { Task { await scan() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.accent)
+                        .disabled(busy)
+                    if let note {
+                        Text(note).font(.subheadline).foregroundStyle(palette.success)
+                    }
+                    Button("Disconnect \(title)", role: .destructive) { Task { await disconnect() } }
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Button(busy ? "Opening…" : "Connect \(title)") { Task { await connect() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.accent)
+                        .disabled(busy)
+                }
+            }
+            .padding(16)
+        }
+        .background(palette.bg)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .alert(title, isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) { error = nil }
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    private func load() async {
+        do {
+            let rows: [IntegrationConnection] = try await model.api.get("integrations")
+            connection = rows.first { $0.provider == provider && $0.health != "disconnected" }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func connect() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await InboxOAuth.start(provider: provider, api: model.api)
+            await load()
+            note = "Connected. Scan when you want drafts from recent \(title) messages."
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func setDelivery(_ value: String) async {
+        guard let connection else { return }
+        let create = value == "create"
+        do {
+            let _: IntegrationConnection = try await model.api.patch(
+                "integrations/\(connection.id)",
+                body: DeliveryBody(
+                    publicationMode: create ? "automatic" : "review",
+                    automaticPublish: create,
+                    mode: create ? "live" : "shadow",
+                    legacyWriterRetired: true,
+                    processingEnabled: true
+                )
+            )
+            await load()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func scan() async {
+        guard let connection else { return }
+        busy = true
+        note = "Scanning…"
+        defer { busy = false }
+        do {
+            let _: DiscoverResult = try await model.api.post("integrations/\(connection.id)/discover", body: EmptyJSON())
+            note = "Looking through recent messages. Drafts show in Pending."
+        } catch {
+            note = nil
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func disconnect() async {
+        guard let connection else { return }
+        do {
+            try await model.api.postVoid("integrations/\(connection.id)/disconnect", body: EmptyJSON())
+            self.connection = nil
+            note = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private enum InboxOAuth {
+    private static var session: ASWebAuthenticationSession?
+    private static let anchor = InboxAnchor()
+
+    static func start(provider: String, api: APIClient) async throws {
+        struct Start: Decodable { let url: String }
+        let start: Start = try await api.get("integrations/oauth/\(provider)/start")
+        guard let url = URL(string: start.url) else { throw APIError.message("Could not open \(provider).") }
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "taskr") { callback, error in
+                if let error = error as NSError?, error.domain == ASWebAuthenticationSessionErrorDomain, error.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                    cont.resume()
+                    return
+                }
+                if let error {
+                    cont.resume(throwing: error)
+                    return
+                }
+                let ok = URLComponents(url: callback ?? URL(string: "taskr://oauth")!, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first { $0.name == "ok" }?.value == "1"
+                let message = URLComponents(url: callback ?? URL(string: "taskr://oauth")!, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first { $0.name == "error" }?.value?
+                    .replacingOccurrences(of: "+", with: " ")
+                if ok { cont.resume() }
+                else { cont.resume(throwing: APIError.message(message ?? "The sign-in did not finish.")) }
+            }
+            session.presentationContextProvider = anchor
+            session.prefersEphemeralWebBrowserSession = false
+            self.session = session
+            if !session.start() {
+                cont.resume(throwing: APIError.message("Could not open the sign-in."))
+            }
+        }
+    }
+}
+
+private final class InboxAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.keyWindow ?? ASPresentationAnchor()
+    }
+}
 private struct DecideBody: Encodable { let action: String }

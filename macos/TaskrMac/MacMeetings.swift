@@ -1,3 +1,5 @@
+import AppKit
+import AuthenticationServices
 import SwiftUI
 
 struct MacIntegrationConnection: Decodable, Identifiable {
@@ -411,8 +413,8 @@ struct MacPendingSheet: View {
                     ForEach(items) { candidate in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(candidate.publishedPreview.title).font(.headline)
-                            if candidate.provider == "krisp" {
-                                Text("Krisp").font(.caption).foregroundStyle(palette.muted)
+                            if let source = macSource(candidate.provider) {
+                                Text(source).font(.caption).foregroundStyle(palette.muted)
                             }
                             if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                                 Text(next).font(.caption).foregroundStyle(palette.muted)
@@ -481,4 +483,162 @@ private struct DeliveryMacBody: Encodable {
     }
 }
 private struct PauseMacBody: Encodable { let paused: Bool }
+
+private func macSource(_ provider: String?) -> String? {
+    switch provider {
+    case "krisp": return "Krisp"
+    case "gmail": return "Gmail"
+    case "slack": return "Slack"
+    case nil, "": return nil
+    default: return provider
+    }
+}
+
+struct MailboxConnect: View {
+    @EnvironmentObject private var model: MacModel
+    @Environment(\.macColors) private var palette
+    let provider: String
+    let title: String
+    let blurb: String
+    @State private var connection: MacIntegrationConnection?
+    @State private var error: String?
+    @State private var note: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            Text(blurb).font(.caption).foregroundStyle(palette.muted)
+            if let connection {
+                Picker("New follow-ups", selection: Binding(
+                    get: { connection.delivery == "create" ? "create" : "pending" },
+                    set: { value in Task { await setDelivery(value) } }
+                )) {
+                    Text("Send to pending").tag("pending")
+                    Text("Always create").tag("create")
+                }
+                .pickerStyle(.segmented)
+                HStack {
+                    Button(busy ? "Scanning…" : "Scan recent") { Task { await scan() } }
+                        .disabled(busy)
+                    Button("Disconnect") { Task { await disconnect() } }
+                }
+                if let note { Text(note).font(.caption).foregroundStyle(palette.muted) }
+            } else {
+                Button(busy ? "Opening…" : "Connect \(title)") { Task { await connect() } }
+                    .disabled(busy)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(palette.danger) }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            let rows: [MacIntegrationConnection] = try await model.api.get("integrations")
+            connection = rows.first { $0.provider == provider && $0.health != "disconnected" }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func connect() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await MacInboxOAuth.start(provider: provider, api: model.api)
+            await load()
+            note = "Connected. Scan when you want drafts."
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func setDelivery(_ value: String) async {
+        guard let connection else { return }
+        let create = value == "create"
+        do {
+            let _: MacIntegrationConnection = try await model.api.patch(
+                "integrations/\(connection.id)",
+                body: DeliveryMacBody(
+                    publicationMode: create ? "automatic" : "review",
+                    automaticPublish: create,
+                    mode: create ? "live" : "shadow",
+                    legacyWriterRetired: true,
+                    processingEnabled: true
+                )
+            )
+            await load()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func scan() async {
+        guard let connection else { return }
+        busy = true
+        note = "Scanning…"
+        defer { busy = false }
+        do {
+            let _: DiscoverMacResult = try await model.api.post("integrations/\(connection.id)/discover", body: EmptyMacJSON())
+            note = "Looking through recent messages. Drafts show in Pending."
+        } catch {
+            note = nil
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func disconnect() async {
+        guard let connection else { return }
+        do {
+            try await model.api.postVoid("integrations/\(connection.id)/disconnect", body: EmptyMacJSON())
+            self.connection = nil
+            note = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private enum MacInboxOAuth {
+    private static var session: ASWebAuthenticationSession?
+    private static let anchor = MacInboxAnchor()
+
+    static func start(provider: String, api: MacAPI) async throws {
+        struct Start: Decodable { let url: String }
+        let start: Start = try await api.get("integrations/oauth/\(provider)/start")
+        guard let url = URL(string: start.url) else { throw MacAPIError.message("Could not open \(provider).") }
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "taskr") { callback, error in
+                if let error = error as NSError?, error.domain == ASWebAuthenticationSessionErrorDomain, error.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                    cont.resume()
+                    return
+                }
+                if let error {
+                    cont.resume(throwing: error)
+                    return
+                }
+                let items = URLComponents(url: callback ?? URL(string: "taskr://oauth")!, resolvingAgainstBaseURL: false)?.queryItems
+                if items?.first(where: { $0.name == "ok" })?.value == "1" {
+                    cont.resume()
+                } else {
+                    let message = items?.first(where: { $0.name == "error" })?.value?.replacingOccurrences(of: "+", with: " ")
+                    cont.resume(throwing: MacAPIError.message(message ?? "The sign-in did not finish."))
+                }
+            }
+            session.presentationContextProvider = anchor
+            session.prefersEphemeralWebBrowserSession = false
+            self.session = session
+            if !session.start() {
+                cont.resume(throwing: MacAPIError.message("Could not open the sign-in."))
+            }
+        }
+    }
+}
+
+private final class MacInboxAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+    }
+}
 private struct DecideMacBody: Encodable { let action: String }

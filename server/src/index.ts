@@ -16,6 +16,7 @@ import { assistantRouter } from "./routes/assistant.js";
 import { ingestRouter } from "./routes/ingest.js";
 import { krispWebhookRouter } from "./routes/integrations/krispWebhook.js";
 import { connectionsRouter } from "./routes/integrations/connections.js";
+import { oauthRouter } from "./routes/integrations/oauth.js";
 import { branding } from "./config/branding.js";
 import { startIntegrationWorker } from "./lib/integrations/worker.js";
 
@@ -72,6 +73,7 @@ export function createApp() {
   app.use("/api/stats", statsRouter);
   app.use("/api/assistant", assistantRouter);
   app.use("/api/ingest", ingestRouter);
+  app.use("/api/integrations/oauth", oauthRouter);
   app.use("/api/integrations", connectionsRouter);
 
   const __dirname = path.dirname(fileURLToPath(import.meta.url));

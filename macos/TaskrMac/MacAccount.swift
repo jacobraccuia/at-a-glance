@@ -94,6 +94,10 @@ struct MacAccount: View {
                     section("Integrations") {
                         MacMeetings()
                             .environmentObject(model)
+                        MailboxConnect(provider: "gmail", title: "Gmail", blurb: "Mail you receive can become a draft.")
+                            .environmentObject(model)
+                        MailboxConnect(provider: "slack", title: "Slack", blurb: "Messages sent to you can become a draft.")
+                            .environmentObject(model)
                     }
                     section("Assistant") {
                         ForEach(choices) { choice in

@@ -9,10 +9,11 @@ import {
   hashSecret,
 } from "../../lib/integrations/crypto.js";
 import { krispAdapter } from "../../lib/integrations/krisp/adapter.js";
+import { adapterFor } from "../../lib/integrations/adapters.js";
+import { usableSecret } from "../../lib/integrations/mail/token.js";
 import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
 import { enqueueSourceJob } from "../../lib/integrations/queue.js";
 import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
-import { decryptSecret } from "../../lib/integrations/crypto.js";
 import { decidePublication } from "../../lib/integrations/policy.js";
 
 export const connectionsRouter = Router();
@@ -217,10 +218,12 @@ connectionsRouter.post("/:id/disconnect", async (req, res) => {
 
 const discoveryRunning = new Set<string>();
 
-async function scanKrispHistory(connectionId: string, apiKey: string, from: string | undefined) {
+async function scanHistory(provider: string, connectionId: string, apiKey: string, from: string | undefined) {
+  const adapter = adapterFor(provider);
   let cursor: string | undefined;
-  for (let page = 0; page < 20; page += 1) {
-    const result = await krispAdapter.discoverPage(apiKey, { cursor, from, limit: 50 });
+  const pageLimit = provider === "krisp" ? 20 : 1;
+  for (let page = 0; page < pageLimit; page += 1) {
+    const result = await adapter.discoverPage(apiKey, { cursor, from, limit: 50 });
     for (const item of result.items) {
       const source = await prisma.sourceRecord.upsert({
         where: {
@@ -260,18 +263,14 @@ connectionsRouter.post("/:id/discover", async (req, res) => {
   if (discoveryRunning.has(connection.id)) {
     return res.json({ ok: true, started: true, already: true });
   }
-  const apiKey = decryptSecret({
-    ciphertext: connection.apiKeyCiphertext,
-    iv: connection.apiKeyIv,
-    tag: connection.apiKeyTag,
-  });
+  const apiKey = await usableSecret(connection);
   const from = connection.discoveryWatermark
     ? new Date(connection.discoveryWatermark.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
     : undefined;
   discoveryRunning.add(connection.id);
-  void scanKrispHistory(connection.id, apiKey, from)
+  void scanHistory(connection.provider, connection.id, apiKey, from)
     .catch((error) => {
-      console.error("krisp discover failed", connection.id, error);
+      console.error("discover failed", connection.provider, connection.id, error);
     })
     .finally(() => {
       discoveryRunning.delete(connection.id);
