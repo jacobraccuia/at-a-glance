@@ -54,6 +54,13 @@ struct MacAccount: View {
                         }
                         .pickerStyle(.segmented)
                         .onChange(of: model.home) { _, _ in model.noteHomeChange() }
+                        Picker("Time", selection: $model.timeFormat) {
+                            ForEach(TimeFormat.allCases) { format in
+                                Text(format.label).tag(format)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: model.timeFormat) { _, _ in model.noteTimeFormatChange() }
                     }
                     MacNotifications()
                     section("Buckets") {
@@ -476,7 +483,7 @@ struct MacRecentSheet: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title)
-                            Text("\(row.action) · \(row.at.formatted(date: .omitted, time: .shortened))")
+                            Text("\(row.action) · \(model.timeFormat.formatTime(row.at))")
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
                         }

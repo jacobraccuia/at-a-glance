@@ -14,10 +14,10 @@ enum MacDue {
         return when < Date()
     }
 
-    static func note(_ item: MacOccurrence) -> String? {
+    static func note(_ item: MacOccurrence, format: TimeFormat = .twelve) -> String? {
         guard let task = item.task, let raw = task.attentionDate, let when = ISO.date(raw), let day = item.occurrenceDate else { return nil }
         guard let due = combine(day: day, time: when) else { return nil }
-        let text = "\(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) \(due.formatted(date: .omitted, time: .shortened))"
+        let text = "\(due.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) \(format.formatTime(due))"
         return text
     }
 

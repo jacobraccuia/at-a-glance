@@ -1,5 +1,30 @@
 import Foundation
 
+enum TimeFormat: String, CaseIterable, Identifiable {
+    case twelve = "12h"
+    case twentyFour = "24h"
+    
+    var id: String { rawValue }
+    
+    var label: String {
+        switch self {
+        case .twelve: return "12-hour"
+        case .twentyFour: return "24-hour"
+        }
+    }
+    
+    func formatTime(_ date: Date) -> String {
+        switch self {
+        case .twelve:
+            return date.formatted(date: .omitted, time: .shortened)
+        case .twentyFour:
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            return formatter.string(from: date)
+        }
+    }
+}
+
 struct MacUser: Codable {
     let id: String
     let email: String
@@ -13,6 +38,7 @@ struct MacUser: Codable {
     let hideWork: Bool?
     let hideFinished: Bool?
     let winMinutes: Int?
+    let timeFormat: String?
     let boardSet: Bool?
 }
 
@@ -195,6 +221,10 @@ final class MacModel: ObservableObject {
     @Published var hideFinished = false
     @Published var look = UserDefaults.standard.string(forKey: "taskr.palette") ?? "auto"
     @Published var home = UserDefaults.standard.string(forKey: "taskr.home") ?? "all"
+    @Published var timeFormat: TimeFormat = {
+        let raw = UserDefaults.standard.string(forKey: "taskr.timeFormat") ?? "12h"
+        return TimeFormat(rawValue: raw) ?? .twelve
+    }()
     private var winMinutes = 30
     private var applyingBoard = false
     private var appliedHome = false
@@ -332,6 +362,12 @@ final class MacModel: ObservableObject {
         scheduleBoardPush()
     }
 
+    func noteTimeFormatChange() {
+        UserDefaults.standard.set(timeFormat.rawValue, forKey: "taskr.timeFormat")
+        guard !applyingBoard else { return }
+        scheduleBoardPush()
+    }
+
     private func adoptBoard() {
         if let user, user.boardSet == true { applyBoard(user) }
     }
@@ -361,6 +397,10 @@ final class MacModel: ObservableObject {
         if let winMinutes = account.winMinutes, winMinutes == 15 || winMinutes == 30 || winMinutes == 45 {
             self.winMinutes = winMinutes
         }
+        if let timeFormat = account.timeFormat, let format = TimeFormat(rawValue: timeFormat) {
+            self.timeFormat = format
+            UserDefaults.standard.set(format.rawValue, forKey: "taskr.timeFormat")
+        }
         applyingBoard = false
     }
 
@@ -381,6 +421,7 @@ final class MacModel: ObservableObject {
             let hideWork: Bool
             let hideFinished: Bool
             let winMinutes: Int
+            let timeFormat: String
             let boardSet: Bool
         }
         let homeValue = home == "today" ? "today" : "all"
@@ -391,6 +432,7 @@ final class MacModel: ObservableObject {
             hideWork: hideWork,
             hideFinished: hideFinished,
             winMinutes: winMinutes == 15 || winMinutes == 45 ? winMinutes : 30,
+            timeFormat: timeFormat.rawValue,
             boardSet: true
         )
         guard let saved: MacUser = try? await api.patch("auth/preferences", body: body) else { return }
@@ -557,7 +599,7 @@ final class MacModel: ObservableObject {
             + today.occurrences.filter { $0.status == "completed" }.count
         openCount = openTitles.count
         GlanceStore.publish(titles: openTitles, finished: finished)
-        await MacAlerts.sync(api: api, zone: user?.timezone, todayCount: openTitles.count, todayFirst: openTitles.first)
+        await MacAlerts.sync(api: api, zone: user?.timezone, todayCount: openTitles.count, todayFirst: openTitles.first, timeFormat: timeFormat)
     }
 
     func reveal(_ id: String) async {

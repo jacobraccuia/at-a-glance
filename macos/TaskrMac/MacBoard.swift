@@ -396,7 +396,7 @@ struct MacBoard: View {
             zone: model.user?.timezone,
             done: item.status == "completed",
             overdue: MacDue.occurrence(item, zone: model.user?.timezone),
-            overdueNote: MacDue.note(item),
+            overdueNote: MacDue.note(item, format: model.timeFormat),
             repeatLine: item.task?.recurrenceRule.map(MacRepeatPhrase.line)
         ) {
             await model.toggle(item)
@@ -754,7 +754,7 @@ struct MacTaskLine: View {
     private func dayText(_ date: Date, due: Bool) -> String {
         let time = MacDay.isDateOnly(date, zone: zone) ? nil : date
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let text = time == nil ? day : "\(day) \(date.formatted(date: .omitted, time: .shortened))"
+        let text = time == nil ? day : "\(day) \(model.timeFormat.formatTime(date))"
         return due ? "Due \(text)" : text
     }
 
@@ -915,10 +915,10 @@ enum MacDay {
         }
     }
 
-    static func phrase(_ date: Date, time: Date?) -> String {
+    static func phrase(_ date: Date, time: Date?, format: TimeFormat = .twelve) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) · \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) · \(format.formatTime(time))"
     }
 
     static func combine(day: Date, time: Date?) -> Date {

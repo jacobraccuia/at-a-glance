@@ -181,12 +181,12 @@ enum MacAlerts {
         await applyCalendar(tasks, zone: zone)
     }
 
-    static func sync(api: MacAPI, zone: String?, todayCount count: Int, todayFirst first: String?) async {
+    static func sync(api: MacAPI, zone: String?, todayCount count: Int, todayFirst first: String?, timeFormat: TimeFormat = .twelve) async {
         todayCount = count
         todayFirst = first
         await writeMorning(count: count, first: first)
         guard let tasks: [MacTask] = try? await api.get("tasks?view=all") else { return }
-        await writeAlerts(tasks, zone: zone)
+        await writeAlerts(tasks, zone: zone, timeFormat: timeFormat)
         await applyCalendar(tasks, zone: zone)
     }
 
@@ -205,7 +205,7 @@ enum MacAlerts {
         let ringing: Bool
     }
 
-    private static func writeAlerts(_ tasks: [MacTask], zone: String?) async {
+    private static func writeAlerts(_ tasks: [MacTask], zone: String?, timeFormat: TimeFormat = .twelve) async {
         guard dueEnabled else {
             await clearDue()
             return
@@ -228,17 +228,17 @@ enum MacAlerts {
         }
         center.removeDeliveredNotifications(withIdentifiers: stale)
         for hit in upcoming.prefix(room) {
-            await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: hit.ringing, dueLabel: hit.ringing ? nil : hit.due)
+            await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: hit.ringing, dueLabel: hit.ringing ? nil : hit.due, timeFormat: timeFormat)
         }
     }
 
-    private static func scheduleOne(id: String, title: String, fire: Date, ringing: Bool, dueLabel: Date?) async {
+    private static func scheduleOne(id: String, title: String, fire: Date, ringing: Bool, dueLabel: Date?, timeFormat: TimeFormat = .twelve) async {
         let content = UNMutableNotificationContent()
         content.title = title
         if ringing || dueLabel == nil {
             content.body = "Time for this"
         } else if let dueLabel {
-            content.body = "Due at \(dueLabel.formatted(date: .omitted, time: .shortened))"
+            content.body = "Due at \(timeFormat.formatTime(dueLabel))"
         }
         content.sound = .default
         content.categoryIdentifier = categoryId
