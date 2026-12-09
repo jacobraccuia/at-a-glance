@@ -9,12 +9,11 @@ import {
   hashSecret,
 } from "../../lib/integrations/crypto.js";
 import { krispAdapter } from "../../lib/integrations/krisp/adapter.js";
-import { adapterFor } from "../../lib/integrations/adapters.js";
 import { usableSecret } from "../../lib/integrations/mail/token.js";
 import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
-import { enqueueSourceJob } from "../../lib/integrations/queue.js";
+import { scanHistory } from "../../lib/integrations/discover.js";
 import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
-import { onOrAfterDay } from "../../lib/timezone.js";
+import { KRISP_KEEP_FROM } from "../../lib/timezone.js";
 
 export const connectionsRouter = Router();
 connectionsRouter.use(requireAuth);
@@ -218,50 +217,6 @@ connectionsRouter.post("/:id/disconnect", async (req, res) => {
 
 const discoveryRunning = new Set<string>();
 
-async function scanHistory(provider: string, connectionId: string, apiKey: string, from: string | undefined, timeZone: string) {
-  const adapter = adapterFor(provider);
-  let cursor: string | undefined;
-  const pageLimit = provider === "krisp" ? 20 : 1;
-  for (let page = 0; page < pageLimit; page += 1) {
-    const result = await adapter.discoverPage(apiKey, { cursor, from, limit: 50 });
-    for (const item of result.items) {
-      const source = await prisma.sourceRecord.upsert({
-        where: {
-          connectionId_providerObjectId: {
-            connectionId,
-            providerObjectId: item.providerObjectId,
-          },
-        },
-        create: {
-          connectionId,
-          providerObjectId: item.providerObjectId,
-          processingState: "queued",
-          eligibleTitle: item.title ?? null,
-          startedAt: item.startedAt ? new Date(item.startedAt) : null,
-        },
-        update: {},
-      });
-      const started = item.startedAt ? new Date(item.startedAt) : null;
-      if (!started || !onOrAfterDay(started, timeZone)) {
-        await prisma.sourceRecord.update({
-          where: { id: source.id },
-          data: { processingState: "excluded", exclusionState: "before_dec_1" },
-        });
-        continue;
-      }
-      await enqueueSourceJob({ connectionId, sourceId: source.id });
-    }
-    if (!result.nextCursor) {
-      await prisma.integrationConnection.update({
-        where: { id: connectionId },
-        data: { discoveryWatermark: new Date(), discoveryCursor: null },
-      });
-      return;
-    }
-    cursor = result.nextCursor;
-  }
-}
-
 connectionsRouter.post("/:id/discover", async (req, res) => {
   const connection = await requireConnectionOwnerOrAdmin(req.session.userId!, req.params.id);
   if (!connection) return res.status(404).json({ error: "Not found" });
@@ -273,11 +228,9 @@ connectionsRouter.post("/:id/discover", async (req, res) => {
   }
   const apiKey = await usableSecret(connection);
   const prefs = await prisma.userPreferences.findUnique({ where: { userId: connection.userId } });
-  const from = connection.discoveryWatermark
-    ? new Date(connection.discoveryWatermark.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
-    : undefined;
+  const from = `${KRISP_KEEP_FROM}T00:00:00.000Z`;
   discoveryRunning.add(connection.id);
-  void scanHistory(connection.provider, connection.id, apiKey, from, prefs?.timezone ?? "America/Los_Angeles")
+  void scanHistory(connection.provider, connection.id, apiKey, from, prefs?.timezone ?? "America/Los_Angeles", 4)
     .catch((error) => {
       console.error("discover failed", connection.provider, connection.id, error);
     })

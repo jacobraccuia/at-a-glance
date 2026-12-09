@@ -46,6 +46,8 @@ export async function listMeetings(
 ) {
   const params = new URLSearchParams();
   params.set("limit", String(opts.limit ?? 50));
+  params.set("sort_by", "date");
+  params.set("order", "newest");
   if (opts.cursor) params.set("cursor", opts.cursor);
   if (opts.from) params.set("from", opts.from);
   const res = await krispFetch(apiKey, `/meetings?${params}`);

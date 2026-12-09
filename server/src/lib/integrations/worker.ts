@@ -9,20 +9,72 @@ import { backoffMs, claimNextJob, finishJob, scheduleRetry } from "./queue.js";
 import { isExcludedByContent, isExcludedByMetadata } from "./scope.js";
 import { taskAlreadyTracked, upsertCandidateFromDraft } from "./reconcile.js";
 import { onOrAfterDay } from "../timezone.js";
+import { scanHistory } from "./discover.js";
 
 let timer: NodeJS.Timeout | null = null;
+let pollTimer: NodeJS.Timeout | null = null;
+let pollSoon: NodeJS.Timeout | null = null;
 let running = false;
+let polling = false;
+const POLL_MS = 30 * 60 * 1000;
 
 export function startIntegrationWorker(intervalMs = 5_000) {
   if (timer || process.env.NODE_ENV === "test") return;
   timer = setInterval(() => {
     void tick();
   }, intervalMs);
+  pollSoon = setTimeout(() => {
+    void pollKrisp();
+  }, 20_000);
+  pollTimer = setInterval(() => {
+    void pollKrisp();
+  }, POLL_MS);
 }
 
 export function stopIntegrationWorker() {
   if (timer) clearInterval(timer);
   timer = null;
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+  if (pollSoon) clearTimeout(pollSoon);
+  pollSoon = null;
+}
+
+async function pollKrisp() {
+  if (polling) return;
+  polling = true;
+  try {
+    const connections = await prisma.integrationConnection.findMany({
+      where: {
+        provider: "krisp",
+        enabled: true,
+        paused: false,
+        processingEnabled: true,
+        mode: { not: "off" },
+        apiKeyCiphertext: { not: null },
+      },
+    });
+    const from = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    for (const connection of connections) {
+      try {
+        const apiKey = await usableSecret(connection);
+        const prefs = await prisma.userPreferences.findUnique({ where: { userId: connection.userId } });
+        await scanHistory(
+          connection.provider,
+          connection.id,
+          apiKey,
+          from,
+          prefs?.timezone ?? "America/Los_Angeles",
+          1
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "unknown";
+        console.error("krisp poll failed", connection.id.slice(0, 8), message.slice(0, 160));
+      }
+    }
+  } finally {
+    polling = false;
+  }
 }
 
 export async function tick() {
