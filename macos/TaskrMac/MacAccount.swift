@@ -17,9 +17,16 @@ struct MacAccount: View {
     @State private var usage: MacUsage?
     @State private var error: String?
     @State private var deleteTarget: MacBucket?
+    @State private var feedbackOpen = false
     @State private var colorSave: Task<Void, Never>?
 
     var body: some View {
+        if feedbackOpen {
+            MacFeedback(onClose: { feedbackOpen = false })
+                .environmentObject(model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(palette.bg)
+        } else {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Button {
@@ -91,10 +98,21 @@ struct MacAccount: View {
                                 .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
-                    section("Feedback") {
-                        MacFeedback()
-                            .environmentObject(model)
+                    Button {
+                        feedbackOpen = true
+                    } label: {
+                        HStack {
+                            Text("Feedback").font(.headline).foregroundStyle(palette.ink)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(palette.muted)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
                     }
+                    .buttonStyle(.plain)
                     section("Integrations") {
                         MacMeetings()
                             .environmentObject(model)
@@ -183,6 +201,7 @@ struct MacAccount: View {
             Button("Cancel", role: .cancel) { deleteTarget = nil }
         } message: {
             Text("Tasks stay. They just won’t be in \(deleteTarget?.name ?? "this bucket").")
+        }
         }
     }
 

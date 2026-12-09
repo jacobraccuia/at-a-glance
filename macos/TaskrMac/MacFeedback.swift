@@ -10,60 +10,88 @@ struct MacFeedbackItem: Codable, Identifiable {
 struct MacFeedback: View {
     @EnvironmentObject private var model: MacModel
     @Environment(\.macColors) private var palette
+    var onClose: () -> Void = {}
     @State private var items: [MacFeedbackItem] = []
     @State private var draft = ""
     @State private var sending = false
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("What should Taskr do?", text: $draft, axis: .vertical)
-                .lineLimit(2...5)
-                .textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button(sending ? "Saving…" : "Save") { Task { await save() } }
-                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Spacer()
-            }
-            Text("These stay here. Nothing is added to your list. Start is what asks for the work.")
-                .font(.caption)
-                .foregroundStyle(palette.muted)
-            if let error {
-                Text(error).font(.caption).foregroundStyle(palette.danger)
-            }
-            if items.isEmpty {
-                Text("None yet.").foregroundStyle(palette.muted)
-            }
-            ForEach(items) { item in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.text).foregroundStyle(palette.ink)
-                    action(item)
+                Button(action: onClose) {
+                    Label("Back", systemImage: "chevron.left")
                 }
-                .padding(.vertical, 4)
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                Spacer()
+                Text("Feedback").font(.headline)
+                Spacer()
+                Color.clear.frame(width: 52, height: 1)
+            }
+            .padding(16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    TextField("Something Taskr should do", text: $draft, axis: .vertical)
+                        .lineLimit(2...4)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await save() } }
+                    HStack {
+                        Button(sending ? "Adding…" : "Add") { Task { await save() } }
+                            .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Spacer()
+                    }
+                    if let error {
+                        Text(error).font(.caption).foregroundStyle(palette.danger)
+                    }
+                    if items.isEmpty {
+                        Text("Nothing yet.").foregroundStyle(palette.muted)
+                    }
+                    ForEach(items) { item in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(item.text)
+                                .foregroundStyle(palette.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            rowAction(item)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
         }
-        .task { await load() }
+        .task { await watch() }
     }
 
     @ViewBuilder
-    private func action(_ item: MacFeedbackItem) -> some View {
+    private func rowAction(_ item: MacFeedbackItem) -> some View {
         switch item.status {
         case "ready":
             if let raw = item.prUrl, let url = URL(string: raw) {
-                Link("Ready", destination: url)
+                Link("Open", destination: url)
             } else {
-                Text("Ready").font(.caption).foregroundStyle(palette.muted)
+                Text("Done").font(.caption).foregroundStyle(palette.muted)
             }
         case "queued", "running":
-            Text("Building").font(.caption).foregroundStyle(palette.muted)
+            Text("Working").font(.caption).foregroundStyle(palette.muted)
         case "failed":
-            Button("Try again") { Task { await start(item) } }
+            Button("Again") { Task { await start(item) } }
                 .buttonStyle(.plain)
                 .foregroundStyle(palette.accent)
         default:
-            Button("Start") { Task { await start(item) } }
+            Button("Build") { Task { await start(item) } }
                 .buttonStyle(.plain)
                 .foregroundStyle(palette.accent)
+        }
+    }
+
+    private func watch() async {
+        await load()
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard items.contains(where: { $0.status == "queued" || $0.status == "running" }) else { continue }
+            await load()
         }
     }
 
@@ -83,13 +111,17 @@ struct MacFeedback: View {
             error = nil
             items.insert(saved, at: 0)
         } catch {
-            self.error = "Couldn't save that."
+            self.error = "Couldn't add that."
         }
     }
 
     private func start(_ item: MacFeedbackItem) async {
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            items[index].status = "queued"
+        }
         guard let updated: MacFeedbackItem = try? await model.api.post("feedback/\(item.id)/start") else {
-            error = "Couldn't start that."
+            error = "Couldn't build that."
+            await load()
             return
         }
         error = nil

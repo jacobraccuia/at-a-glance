@@ -18,51 +18,60 @@ struct FeedbackView: View {
     var body: some View {
         List {
             Section {
-                TextField("What should Taskr do?", text: $draft, axis: .vertical)
-                    .lineLimit(3...6)
-                Button(sending ? "Saving…" : "Save") {
-                    Task { await save() }
+                TextField("Something Taskr should do", text: $draft, axis: .vertical)
+                    .lineLimit(2...4)
+                    .onSubmit { Task { await save() } }
+                Button(sending ? "Adding…" : "Add") { Task { await save() } }
+                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(palette.danger)
                 }
-                .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } footer: {
-                Text("These stay here. Nothing is added to your list. Start is what asks for the work.")
             }
             Section {
-                if let error {
-                    Text(error).foregroundStyle(palette.danger)
-                }
                 if items.isEmpty {
-                    Text("None yet.").foregroundStyle(palette.muted)
+                    Text("Nothing yet.").foregroundStyle(palette.muted)
                 }
                 ForEach(items) { item in
-                    VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(item.text)
-                        feedbackAction(item)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        rowAction(item)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
                 }
             }
         }
         .navigationTitle("Feedback")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task { await watch() }
     }
 
     @ViewBuilder
-    private func feedbackAction(_ item: FeedbackItem) -> some View {
+    private func rowAction(_ item: FeedbackItem) -> some View {
         switch item.status {
         case "ready":
             if let raw = item.prUrl, let url = URL(string: raw) {
-                Link("Ready", destination: url)
+                Link("Open", destination: url)
             } else {
-                Text("Ready").foregroundStyle(palette.muted)
+                Text("Done").foregroundStyle(palette.muted)
             }
         case "queued", "running":
-            Text("Building").foregroundStyle(palette.muted)
+            Text("Working").foregroundStyle(palette.muted)
         case "failed":
-            Button("Try again") { Task { await start(item) } }
+            Button("Again") { Task { await start(item) } }
+                .buttonStyle(.borderless)
         default:
-            Button("Start") { Task { await start(item) } }
+            Button("Build") { Task { await start(item) } }
+                .buttonStyle(.borderless)
+        }
+    }
+
+    private func watch() async {
+        await load()
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard items.contains(where: { $0.status == "queued" || $0.status == "running" }) else { continue }
+            await load()
         }
     }
 
@@ -81,13 +90,17 @@ struct FeedbackView: View {
             error = nil
             items.insert(saved, at: 0)
         } catch {
-            self.error = "Couldn't save that."
+            self.error = "Couldn't add that."
         }
     }
 
     private func start(_ item: FeedbackItem) async {
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            items[index].status = "queued"
+        }
         guard let updated: FeedbackItem = try? await model.api.post("feedback/\(item.id)/start") else {
-            error = "Couldn't start that."
+            error = "Couldn't build that."
+            await load()
             return
         }
         error = nil
