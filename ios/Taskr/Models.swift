@@ -11,6 +11,7 @@ struct UserAccount: Codable, Identifiable {
     let hideWork: Bool?
     let hideFinished: Bool?
     let winMinutes: Int?
+    let timeFormat: String?
     /// False until this account has saved board settings. Missing on an older server.
     let boardSet: Bool?
 }
@@ -211,6 +212,31 @@ struct AssistantReply: Decodable {
     let executed: [ExecutedAction]
 }
 
+enum TimeFormat: String, CaseIterable, Identifiable {
+    case twelve = "12h"
+    case twentyFour = "24h"
+    
+    var id: String { rawValue }
+    
+    var label: String {
+        switch self {
+        case .twelve: return "12-hour"
+        case .twentyFour: return "24-hour"
+        }
+    }
+    
+    func formatTime(_ date: Date) -> String {
+        switch self {
+        case .twelve:
+            return date.formatted(date: .omitted, time: .shortened)
+        case .twentyFour:
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            return formatter.string(from: date)
+        }
+    }
+}
+
 enum DayStamp {
     /// Midnight in the phone zone, the account zone, or UTC means no clock was chosen.
     static func isDateOnly(_ date: Date, accountTimeZone: String?) -> Bool {
@@ -220,16 +246,16 @@ enum DayStamp {
         }
     }
 
-    static func phrase(_ date: Date, time: Date?) -> String {
+    static func phrase(_ date: Date, time: Date?, format: TimeFormat = .twelve) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) · \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) · \(format.formatTime(time))"
     }
 
-    static func shortDay(_ date: Date, time: Date?) -> String {
+    static func shortDay(_ date: Date, time: Date?, format: TimeFormat = .twelve) -> String {
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) \(format.formatTime(time))"
     }
 
     static func combine(day: Date, time: Date?) -> Date {
