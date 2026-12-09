@@ -141,6 +141,18 @@ describe("Phase 1 core flows", () => {
     expect(found).toBeTruthy();
   });
 
+  it("quick-capture keeps the bucket that is open", async () => {
+    const bucket = await agent.post("/api/buckets").send({ name: "Shelf", color: "#3D6B4F" });
+    expect(bucket.status).toBe(201);
+    const res = await agent.post("/api/tasks/quick-capture").send({
+      text: "darker empty state",
+      addToToday: true,
+      bucketId: bucket.body.id,
+    });
+    expect(res.status).toBe(201);
+    expect(res.body[0].bucketId).toBe(bucket.body.id);
+  });
+
   it("quick-capture with no AI available falls back to one task per non-empty line", async () => {
     // No mock here -- exercises the real deterministic fallback path used
     // when OPENAI_API_KEY is unset (as in this test environment).

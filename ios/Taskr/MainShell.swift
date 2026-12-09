@@ -193,7 +193,6 @@ private struct CaptureBar: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.palette) private var palette
     @State private var draft = ""
-    @State private var note: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -217,9 +216,6 @@ private struct CaptureBar: View {
             .background(palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border))
-            if let note {
-                Text(note).font(.caption).foregroundStyle(palette.muted)
-            }
         }
     }
 
@@ -227,12 +223,14 @@ private struct CaptureBar: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draft = ""
-        let ids = model.stageAdds(text)
-        struct Body: Encodable { let text: String; let addToToday: Bool }
+        let spot = model.bucketSpot
+        let bucketId = (spot.isEmpty || spot == "__archive") ? nil : spot
+        let ids = model.stageAdds(text, bucketId: bucketId)
+        struct Body: Encodable { let text: String; let addToToday: Bool; let bucketId: String? }
         do {
-            let created: [CapturedTask] = try await model.api.post("tasks/quick-capture", body: Body(text: text, addToToday: true))
+            let created: [CapturedTask] = try await model.api.post("tasks/quick-capture", body: Body(text: text, addToToday: true, bucketId: bucketId))
             model.commitAdds(ids, server: created.map(\.task))
-            note = savedNote(created.map { $0.horizon ?? "later" })
+            model.noteLanding(created.map { $0.horizon ?? "later" })
             NotificationCenter.default.post(name: .taskrTasksChanged, object: nil)
         } catch {
             model.dropAdds(ids)
@@ -240,14 +238,5 @@ private struct CaptureBar: View {
         }
     }
 
-    private func savedNote(_ horizons: [String]) -> String {
-        let labels = [
-            "today": "Today", "tomorrow": "Tomorrow", "nextWeek": "Upcoming", "later": "Later",
-        ]
-        let places = Array(Set(horizons.map { labels[$0] ?? "Later" }))
-        if horizons.count == 1 { return "Saved to \(places[0])." }
-        if places.count == 1 { return "Saved \(horizons.count) to \(places[0])." }
-        return "Saved \(horizons.count). Each one landed in its own time."
-    }
 }
 

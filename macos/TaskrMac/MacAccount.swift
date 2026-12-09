@@ -91,6 +91,10 @@ struct MacAccount: View {
                                 .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
+                    section("Feedback") {
+                        MacFeedback()
+                            .environmentObject(model)
+                    }
                     section("Integrations") {
                         MacMeetings()
                             .environmentObject(model)

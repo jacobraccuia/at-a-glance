@@ -23,6 +23,10 @@ final class AppModel: ObservableObject {
     @Published var talkKind: TalkKind = .live
     /// "" is All. A session filter, not remembered, so the board opens on All.
     @Published var bucketSpot = ""
+    /// A quiet line in the list after an add. Not part of the add bar.
+    @Published var landedLine: String?
+    @Published var landedPlace: String?
+    private var landedFade: Task<Void, Never>?
     /// Weekend switch. Hides the bucket named Work. Remembered.
     @Published var hideWork: Bool {
         didSet {
@@ -201,8 +205,49 @@ final class AppModel: ObservableObject {
         LocalBoard.saveAccount(saved)
     }
 
+    /// Where the add landed. The list shows it, then lets it go.
+    func noteLanding(_ horizons: [String]) {
+        let labels = ["today": "Today", "tomorrow": "Tomorrow", "nextWeek": "Upcoming", "later": "Later"]
+        let names = Array(Set(horizons.map { labels[$0] ?? "Later" }))
+        let keys = Array(Set(horizons))
+        let line: String
+        let place: String?
+        if horizons.count == 1 {
+            line = landingPhrase(names[0])
+            place = keys[0]
+        } else if names.count == 1 {
+            let whereTo = landingWhere(names[0])
+            line = horizons.count == 2 ? "Both \(whereTo)." : "\(horizons.count) \(whereTo)."
+            place = keys[0]
+        } else {
+            line = "Each one found its day."
+            place = nil
+        }
+        withAnimation(.easeOut(duration: 0.25)) {
+            landedLine = line
+            landedPlace = place
+        }
+        landedFade?.cancel()
+        landedFade = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.45)) {
+                landedLine = nil
+                landedPlace = nil
+            }
+        }
+    }
+
+    private func landingPhrase(_ name: String) -> String {
+        name == "Today" || name == "Tomorrow" ? "On \(name)." : "In \(name)."
+    }
+
+    private func landingWhere(_ name: String) -> String {
+        name == "Today" || name == "Tomorrow" ? "on \(name)" : "in \(name)"
+    }
+
     /// One row per line, on screen now. Today until the server says otherwise.
-    func stageAdds(_ text: String) -> [String] {
+    func stageAdds(_ text: String, bucketId: String? = nil) -> [String] {
         let lines = text
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -219,7 +264,7 @@ final class AppModel: ObservableObject {
                 title: title,
                 notes: nil,
                 status: .active,
-                bucketId: nil,
+                bucketId: bucketId,
                 bucket: nil,
                 attentionDate: now,
                 hardDeadline: nil,

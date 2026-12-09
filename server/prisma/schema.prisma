@@ -254,8 +254,10 @@ model FeatureRequest {
   id        String   @id @default(uuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  taskId    String   @unique
-  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  taskId    String?  @unique
+  task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  /// The words they left. Empty on older rows that still point at a task.
+  title     String   @default("")
   /// stored | queued | running | ready | failed
   status    String   @default("stored")
   agentId   String?

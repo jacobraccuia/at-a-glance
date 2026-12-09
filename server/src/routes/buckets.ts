@@ -2,14 +2,13 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client.js";
 import { requireAuth } from "../middleware/requireAuth.js";
-import { ensureFeatureBucket, FEATURE_BUCKET_NAME } from "../lib/features/requests.js";
+import { FEATURE_BUCKET_NAME } from "../lib/features/requests.js";
 
 export const bucketsRouter = Router();
 bucketsRouter.use(requireAuth);
 
 bucketsRouter.get("/", async (req, res) => {
   const includeArchived = req.query.includeArchived === "true";
-  await ensureFeatureBucket(req.session.userId!);
   const buckets = await prisma.bucket.findMany({
     where: {
       userId: req.session.userId!,

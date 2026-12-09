@@ -210,6 +210,18 @@ struct MacBoard: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(.easeOut(duration: 0.35), value: model.landedLine)
+        }
+    }
+
+    @ViewBuilder
+    private var landedCaption: some View {
+        if let line = model.landedLine {
+            Text(line)
+                .font(.subheadline)
+                .foregroundStyle(palette.muted)
+                .padding(.top, 2)
+                .transition(.opacity)
         }
     }
 
@@ -218,6 +230,7 @@ struct MacBoard: View {
         if let pulse = model.pulse, pulse.available {
             MacPulseCard(pulse: pulse)
         }
+        landedCaption
         if pending.isEmpty && pendingOccurrences.isEmpty && tomorrowPending.isEmpty && doneHere.isEmpty {
             Text("Nothing for today.")
                 .foregroundStyle(palette.muted)
@@ -247,6 +260,9 @@ struct MacBoard: View {
     @ViewBuilder
     private var everythingRows: some View {
         let stacks = horizonStacks
+        if model.landedPlace == nil {
+            landedCaption
+        }
         if stacks.allSatisfy({ $0.1.isEmpty }) && pastOccurrences.isEmpty && pendingOccurrences.isEmpty {
             Text("Nothing here.")
                 .foregroundStyle(palette.muted)
@@ -265,6 +281,9 @@ struct MacBoard: View {
                     .font(.headline)
                     .foregroundStyle(palette.ink)
                     .padding(.top, index == 0 ? 4 : 12)
+                if model.landedPlace == stack.0.rawValue {
+                    landedCaption
+                }
                 ForEach(stack.1) { task in
                     taskRow(task, place: stack.0)
                 }
@@ -280,6 +299,7 @@ struct MacBoard: View {
 
     @ViewBuilder
     private var horizonRows: some View {
+        landedCaption
         if pending.isEmpty && pendingOccurrences.isEmpty && doneHere.isEmpty {
             Text("Nothing here.")
                 .foregroundStyle(palette.muted)
@@ -443,10 +463,6 @@ struct MacBoard: View {
                 .background(palette.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
-            }
-            if let note = model.note {
-                Text(note).font(.caption).foregroundStyle(palette.muted)
-                    .padding(.leading, 50)
             }
         }
         .padding(12)

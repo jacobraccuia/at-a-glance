@@ -1272,11 +1272,10 @@ button.voice-orb.hero {
   height: 18px;
 }
 
-.capture-note {
-  flex-basis: 100%;
-  margin: 0;
+.landed-line {
+  margin: 4px 0 0;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.95rem;
 }
 
 .bucket-block {

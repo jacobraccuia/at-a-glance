@@ -20,6 +20,7 @@ import { oauthRouter } from "./routes/integrations/oauth.js";
 import { branding } from "./config/branding.js";
 import { startIntegrationWorker } from "./lib/integrations/worker.js";
 import { startFeatureWatcher } from "./lib/features/requests.js";
+import { feedbackRouter } from "./routes/feedback.js";
 
 const PgSessionStore = pgSession(session);
 
@@ -69,6 +70,7 @@ export function createApp() {
 
   app.use("/api/auth", authRouter);
   app.use("/api/buckets", bucketsRouter);
+  app.use("/api/feedback", feedbackRouter);
   app.use("/api/tasks", tasksRouter);
   app.use("/api/goals", goalsRouter);
   app.use("/api/stats", statsRouter);

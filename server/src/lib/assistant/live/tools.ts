@@ -14,6 +14,7 @@ import {
   updateTaskFields,
 } from "../../tasks/service.js";
 import type { HorizonName } from "../../horizons.js";
+import { saveFeedback } from "../../features/requests.js";
 
 const MUTATIONS = new Set(["create_task", "file_feature", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
 export const MAX_MUTATIONS_PER_DELEGATION = 12;
@@ -137,15 +138,11 @@ export async function executeTool(userId: string, name: string, argsJson: string
       }
       case "file_feature": {
         const title = str(args.title) ?? "";
-        if (!title) return { ok: false, summary: "A feature request needs a title.", changed: false };
-        const result = await createAssistantTask(userId, {
-          title,
-          horizon: "today",
-          bucketName: "Feature requests",
-          notes: str(args.detail) ?? null,
-        });
-        if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        if (!title) return { ok: false, summary: "Feedback needs a few words.", changed: false };
+        const detail = str(args.detail);
+        const saved = await saveFeedback(userId, detail ? `${title}\n${detail}` : title);
+        if (!saved) return { ok: false, summary: "Feedback needs a few words.", changed: false };
+        return { ok: true, summary: `Saved in Feedback: "${title}". It waits there until you start it.`, changed: false };
       }
       case "update_task": {
         const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
@@ -276,7 +273,7 @@ export const LIVE_TOOLS = [
     repeatWeekday: { type: "integer" },
     timeMinutes: { type: "integer", description: "Minutes after local midnight. 3pm is 900. Omit when no clock time was named." },
   }, ["title"]),
-  fn("file_feature", "File one change to the Taskr app. Use when they want the app itself to gain an ability, say 'feature request', or say 'the app should'. Do not also call create_task.", {
+  fn("file_feature", "Save one change to Taskr in Feedback. Use when they want the app itself to gain an ability, say 'feature request', or say 'the app should'. Do not create a task. Do not start the work.", {
     title: { type: "string" },
     detail: { type: "string" },
   }, ["title"]),

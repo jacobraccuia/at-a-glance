@@ -44,9 +44,9 @@ for, who was in the meeting, and the meeting day. Add puts that follow-up
 in **Work** and **Later**, not on Today. See `docs/krisp.md`. Legacy
 ingest stays until cutover.
 
-**Feature requests** is a bucket. Say the change in Talk, or drop a task in
-that bucket. The row says Saved, Building, or Ready. Ready opens the pull
-request when a Cursor cloud agent is configured.
+**Feedback** is under Account. Say the change in Talk, or write it there.
+It stays in that list. Start is the button that asks a cloud agent to open
+a pull request. Ready opens the request.
 
 ## Prerequisites
 

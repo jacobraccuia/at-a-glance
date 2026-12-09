@@ -26,6 +26,7 @@ struct AccountView: View {
                 }
 
                 Section {
+                    NavigationLink("Feedback") { FeedbackView() }
                     NavigationLink("Integrations") { IntegrationsSettings() }
                     NavigationLink("Notifications") { NotificationsSettings() }
                     NavigationLink("Buckets") { BucketsSettings() }

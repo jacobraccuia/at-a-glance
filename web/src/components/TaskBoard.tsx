@@ -140,6 +140,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<TaskStatus | "">("");
   const [spot, setSpot] = useState("");
+  const [landed, setLanded] = useState<string | null>(null);
   const [hideWork, setHideWork] = useState(readHideWork);
   const [hideFinished, setHideFinished] = useState(readHideFinished);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -232,6 +233,11 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
   }, [view, search, statusFilter]);
 
   useEffect(load, [load]);
+  useEffect(() => {
+    if (!landed) return;
+    const timer = window.setTimeout(() => setLanded(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [landed]);
   useEffect(() => {
     const onTasks = () => load(true);
     window.addEventListener("taskr-tasks-changed", onTasks);
@@ -511,6 +517,7 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
         </section>
       ) : (
       <>
+      {landed && <p className="landed-line">{landed}</p>}
       {error && <p className="error">{error}</p>}
       {loading && tasks.length === 0 && <p className="muted">Loading…</p>}
 
@@ -660,7 +667,13 @@ export function TaskBoard({ initialView = "all", focusTaskId }: Props) {
           </ul>
         </section>
       )}
-      <QuickCapture onCaptured={() => load(true)} />
+      <QuickCapture
+        bucketId={showingArchive ? undefined : selectedBucket?.id}
+        onCaptured={(line) => {
+          setLanded(line);
+          load(true);
+        }}
+      />
       </>
       )}
     </div>

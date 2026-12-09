@@ -211,7 +211,10 @@ final class MacModel: ObservableObject {
     @Published var readWarning: MacIntegrationNotice?
     @Published var pulse: MacPulse?
     @Published var error: String?
-    @Published var note: String?
+    /// A quiet line in the list after an add. Not part of the add bar.
+    @Published var landedLine: String?
+    @Published var landedPlace: String?
+    private var landedFade: Task<Void, Never>?
     @Published var talkOpen = false
     /// Task a notification or calendar link asked to open.
     @Published var incoming: MacTask?
@@ -300,7 +303,8 @@ final class MacModel: ObservableObject {
         archived = []
         buckets = []
         openCount = nil
-        note = nil
+        landedLine = nil
+        landedPlace = nil
         talkOpen = false
     }
 
@@ -579,12 +583,14 @@ final class MacModel: ObservableObject {
     func capture(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let ids = stageAdds(trimmed)
-        struct Body: Encodable { let text: String; let addToToday: Bool }
+        let spot = bucketSpot
+        let bucketId = (spot.isEmpty || spot == "__archive") ? nil : spot
+        let ids = stageAdds(trimmed, bucketId: bucketId)
+        struct Body: Encodable { let text: String; let addToToday: Bool; let bucketId: String? }
         do {
-            let created: [MacCaptured] = try await api.post("tasks/quick-capture", body: Body(text: trimmed, addToToday: true))
+            let created: [MacCaptured] = try await api.post("tasks/quick-capture", body: Body(text: trimmed, addToToday: true, bucketId: bucketId))
             commitAdds(ids, server: created)
-            note = savedNote(created.map { $0.horizon ?? "later" })
+            noteLanding(created.map { $0.horizon ?? "later" })
             error = nil
             await reload()
         } catch {
@@ -593,7 +599,7 @@ final class MacModel: ObservableObject {
         }
     }
 
-    private func stageAdds(_ text: String) -> [String] {
+    private func stageAdds(_ text: String, bucketId: String? = nil) -> [String] {
         let lines = text
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -606,6 +612,7 @@ final class MacModel: ObservableObject {
             let id = "local-\(UUID().uuidString)"
             ids.append(id)
             var task = MacTask(id: id, title: title, status: "active")
+            task.bucketId = bucketId
             task.attentionDate = now
             task.createdAt = now
             task.importance = "medium"
@@ -695,12 +702,32 @@ final class MacModel: ObservableObject {
         return .later
     }
 
-    private func savedNote(_ horizons: [String]) -> String {
+    private func noteLanding(_ horizons: [String]) {
         let labels = ["today": "Today", "tomorrow": "Tomorrow", "nextWeek": "Upcoming", "later": "Later"]
-        let places = Array(Set(horizons.map { labels[$0] ?? "Later" }))
-        if horizons.count == 1 { return "Saved to \(places[0])." }
-        if places.count == 1 { return "Saved \(horizons.count) to \(places[0])." }
-        return "Saved \(horizons.count)."
+        let names = Array(Set(horizons.map { labels[$0] ?? "Later" }))
+        let keys = Array(Set(horizons))
+        let line: String
+        let place: String?
+        if horizons.count == 1 {
+            line = names[0] == "Today" || names[0] == "Tomorrow" ? "On \(names[0])." : "In \(names[0])."
+            place = keys[0]
+        } else if names.count == 1 {
+            let whereTo = names[0] == "Today" || names[0] == "Tomorrow" ? "on \(names[0])" : "in \(names[0])"
+            line = horizons.count == 2 ? "Both \(whereTo)." : "\(horizons.count) \(whereTo)."
+            place = keys[0]
+        } else {
+            line = "Each one found its day."
+            place = nil
+        }
+        landedLine = line
+        landedPlace = place
+        landedFade?.cancel()
+        landedFade = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            guard !Task.isCancelled else { return }
+            landedLine = nil
+            landedPlace = nil
+        }
     }
 }
 

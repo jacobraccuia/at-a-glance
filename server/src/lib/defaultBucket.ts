@@ -1,5 +1,4 @@
 import { prisma } from "../db/client.js";
-import { ensureFeatureBucket } from "./features/requests.js";
 
 export const DEFAULT_BUCKET_NAME = "Main";
 const DEFAULT_BUCKET_COLOR = "#8A8175";
@@ -31,10 +30,7 @@ export async function ensureWorkBucket(userId: string) {
 /** The home bucket. Created once per user. Rename later; do not archive. */
 export async function ensureDefaultBucket(userId: string) {
   const existing = await prisma.bucket.findFirst({ where: { userId, isDefault: true } });
-  if (existing) {
-    await ensureFeatureBucket(userId);
-    return existing;
-  }
+  if (existing) return existing;
   const created = await prisma.bucket.create({
     data: {
       userId,
@@ -44,6 +40,5 @@ export async function ensureDefaultBucket(userId: string) {
       isDefault: true,
     },
   });
-  await ensureFeatureBucket(userId);
   return created;
 }

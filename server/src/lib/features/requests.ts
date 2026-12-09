@@ -36,6 +36,62 @@ export function noticeFeatureTask(userId: string, taskId: string) {
   });
 }
 
+export async function listFeedback(userId: string) {
+  const rows = await prisma.featureRequest.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+    include: { task: { select: { title: true, notes: true } } },
+  });
+  return rows.map(present);
+}
+
+export async function saveFeedback(userId: string, text: string) {
+  const title = text.trim().slice(0, 2000);
+  if (!title) return null;
+  const row = await prisma.featureRequest.create({
+    data: { userId, title, status: "stored" },
+  });
+  return present(row);
+}
+
+export async function startFeedback(userId: string, id: string) {
+  const row = await prisma.featureRequest.findFirst({
+    where: { id, userId },
+    include: { task: { select: { title: true, notes: true } } },
+  });
+  if (!row) return null;
+  if (row.agentId && row.status !== "failed") return present(row);
+  const title = row.title || row.task?.title || "Feature request";
+  if (!cursorConfigured()) {
+    const waiting = await prisma.featureRequest.update({
+      where: { id: row.id },
+      data: { status: "stored", detail: "Saved. The builder starts when the Cursor key is set." },
+      include: { task: { select: { title: true, notes: true } } },
+    });
+    return present(waiting);
+  }
+  const started = await launchAgent(row.id, title, row.task?.notes ?? null);
+  return present(started);
+}
+
+function present(row: {
+  id: string;
+  title: string;
+  status: string;
+  prUrl: string | null;
+  createdAt: Date;
+  task?: { title: string; notes?: string | null } | null;
+}) {
+  return {
+    id: row.id,
+    text: row.title || row.task?.title || "Feature request",
+    status: row.status,
+    prUrl: row.prUrl,
+    createdAt: row.createdAt,
+  };
+}
+
 export async function fileFeatureTask(userId: string, taskId: string) {
   const task = await prisma.task.findFirst({
     where: { id: taskId, userId },
@@ -129,20 +185,14 @@ export function startFeatureWatcher() {
 
 export async function refreshFeatureRequests() {
   const key = process.env.CURSOR_API_KEY?.trim();
+  if (!key) return;
   const waiting = await prisma.featureRequest.findMany({
-    where: key
-      ? { OR: [{ status: { in: ["queued", "running"] } }, { status: "stored", agentId: null }] }
-      : { status: { in: ["queued", "running"] }, agentId: { not: null } },
+    where: { status: { in: ["queued", "running"] }, agentId: { not: null } },
     take: 5,
     orderBy: { updatedAt: "asc" },
-    include: { task: true },
   });
   for (const row of waiting) {
-    if (!row.agentId) {
-      if (key && row.task) await launchAgent(row.id, row.task.title, row.task.notes);
-      continue;
-    }
-    await refreshOne(key!, row.agentId, row.runId, row.id);
+    if (row.agentId) await refreshOne(key, row.agentId, row.runId, row.id);
   }
 }
 

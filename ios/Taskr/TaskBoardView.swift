@@ -209,6 +209,17 @@ struct TaskBoardView: View {
         }
     }
 
+    @ViewBuilder
+    private var landedCaption: some View {
+        if let line = model.landedLine {
+            Text(line)
+                .font(.subheadline)
+                .foregroundStyle(palette.muted)
+                .padding(.top, 2)
+                .transition(.opacity)
+        }
+    }
+
     /// Bucket pages are a local filter. The list was already loaded.
     private func inSpot(_ bucketId: String?) -> Bool {
         if model.hideWork, let bucketId, let bucket = buckets.first(where: { $0.id == bucketId }), isWorkName(bucket.name) {
@@ -278,6 +289,9 @@ struct TaskBoardView: View {
                         if hasRows && horizonStacks.isEmpty {
                             Text("Nothing here.").foregroundStyle(palette.muted)
                         }
+                        if model.landedPlace == nil {
+                            landedCaption
+                        }
                         ForEach(Array(horizonStacks.enumerated()), id: \.element.id) { index, stack in
                             if stack.horizon == .tomorrow, stack.tasks.isEmpty {
                                 Text("Nothing for tomorrow.")
@@ -288,6 +302,9 @@ struct TaskBoardView: View {
                                 Text(stack.horizon.label)
                                     .font(.headline)
                                     .padding(.top, index == 0 ? 4 : 16)
+                                if model.landedPlace == stack.horizon.rawValue {
+                                    landedCaption
+                                }
                                 ForEach(stack.tasks) { task in
                                     TaskRowView(task: task, place: stack.horizon, onChange: { await reload() }, onOpen: { show(task) })
                                 }
@@ -299,6 +316,7 @@ struct TaskBoardView: View {
                             }
                         }
                     } else {
+                    landedCaption
                     ForEach(pending) { task in
                         TaskRowView(task: task, place: view == .all ? .today : view, onChange: { await reload() }, onOpen: { show(task) })
                     }
@@ -325,6 +343,7 @@ struct TaskBoardView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 200)
+            .animation(.easeOut(duration: 0.35), value: model.landedLine)
             .animation(nil, value: view)
         }
         .onAppear { hydrate() }

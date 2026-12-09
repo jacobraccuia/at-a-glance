@@ -24,8 +24,6 @@ import {
   type HorizonName,
 } from "../lib/horizons.js";
 import { archiveTask, completeTask, dropTask, reopenTask, setHorizon, snoozeTask } from "../lib/tasks/service.js";
-import { FEATURE_BUCKET_NAME, ensureFeatureBucket, looksLikeFeatureRequest, noticeFeatureTask } from "../lib/features/requests.js";
-
 const taskListInclude = {
   bucket: true,
   featureRequest: { select: { status: true, prUrl: true } },
@@ -126,9 +124,7 @@ tasksRouter.post("/", async (req, res) => {
     recurrenceRuleId = rule.id;
   }
 
-  if (!data.bucketId && looksLikeFeatureRequest(data.title, data.notes)) {
-    data.bucketId = (await ensureFeatureBucket(userId)).id;
-  } else if (data.bucketId) {
+  if (data.bucketId) {
     const bucket = await prisma.bucket.findFirst({ where: { id: data.bucketId, userId } });
     if (!bucket) return res.status(400).json({ error: "bucketId does not belong to this user" });
   } else {
@@ -158,7 +154,6 @@ tasksRouter.post("/", async (req, res) => {
   });
 
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "created", payload: { title: task.title } });
-  noticeFeatureTask(userId, task.id);
 
   if (recurrenceRuleId) {
     await materializeOccurrences(task.id, recurrenceRuleId);
@@ -193,6 +188,7 @@ tasksRouter.post("/", async (req, res) => {
 const quickCaptureSchema = z.object({
   text: z.string().min(1).max(4000),
   addToToday: z.boolean().optional(),
+  bucketId: z.string().min(1).max(80).nullish(),
 });
 
 // Safety cap on the deterministic (no-AI) newline-split fallback. The AI
@@ -226,7 +222,8 @@ function buildQuickCaptureData(
   tz: string,
   buckets: { id: string; name: string }[],
   lessons: { phrase: string; bucketName: string }[] = [],
-  defaultBucketId?: string
+  defaultBucketId?: string,
+  preferredBucketId?: string
 ): QuickCaptureTaskData {
   const data: QuickCaptureTaskData = {
     userId,
@@ -250,17 +247,15 @@ function buildQuickCaptureData(
     }
   }
 
-  if (!intent?.bucketName && looksLikeFeatureRequest(data.title)) {
-    const match = buckets.find((b) => b.name.toLowerCase() === FEATURE_BUCKET_NAME.toLowerCase());
+  const learned = matchLesson(data.title, lessons);
+  if (learned) {
+    const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
     if (match) data.bucketId = match.id;
-  } else {
-    const learned = matchLesson(data.title, lessons);
-    if (learned) {
-      const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
-      if (match) data.bucketId = match.id;
-    }
   }
   if (!data.bucketId && defaultBucketId) data.bucketId = defaultBucketId;
+  if (preferredBucketId && buckets.some((bucket) => bucket.id === preferredBucketId)) {
+    data.bucketId = preferredBucketId;
+  }
 
   const hasDate = intent != null && intent.dateKind !== "none" && intent.dateDaysFromNow != null;
   if (hasDate && intent) {
@@ -333,7 +328,9 @@ tasksRouter.post("/quick-capture", async (req, res) => {
   for (let i = 0; i < rawItems.length; i++) {
     // Default off: a bare capture lands in Later unless the caller opts into Today.
     const addToToday = parsed.data.addToToday !== false;
-    const data = buildQuickCaptureData(userId, rawItems[i], intents[i], addToToday, todayISO, tz, buckets, lessons, home.id);
+    const requested = parsed.data.bucketId ?? undefined;
+    const openBucket = requested && buckets.some((bucket) => bucket.id === requested) ? requested : undefined;
+    const data = buildQuickCaptureData(userId, rawItems[i], intents[i], addToToday, todayISO, tz, buckets, lessons, home.id, openBucket);
     const task = await prisma.task.create({ data });
     await logTaskEvent(prisma, {
       taskId: task.id,
@@ -341,7 +338,6 @@ tasksRouter.post("/quick-capture", async (req, res) => {
       type: "created",
       payload: { via: "quick-capture", assisted: Boolean(intents[i]), batchSize: rawItems.length },
     });
-    noticeFeatureTask(userId, task.id);
     createdTasks.push(task);
   }
 
@@ -474,7 +470,7 @@ tasksRouter.get("/", async (req, res) => {
   const tasks = await prisma.task.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    include: { bucket: true, recurrenceRule: true, occurrences: { orderBy: { occurrenceDate: "desc" }, take: 10 } },
+    include: { ...taskListInclude, recurrenceRule: true, occurrences: { orderBy: { occurrenceDate: "desc" }, take: 10 } },
   });
   res.json(tasks);
 });
@@ -563,7 +559,6 @@ tasksRouter.patch("/:id", async (req, res) => {
   }
 
   const updated = await prisma.task.update({ where: { id: task.id }, data });
-  if ("bucketId" in parsed.data) noticeFeatureTask(userId, task.id);
   if ("recurrence" in parsed.data) {
     await applyRecurrence(task.id, parsed.data.recurrence ?? null, task.recurrenceRuleId);
   }

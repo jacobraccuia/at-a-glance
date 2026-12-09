@@ -12,10 +12,9 @@ const PLACE: Record<string, string> = {
   later: "Later",
 };
 
-export function QuickCapture({ onCaptured }: { onCaptured: () => void }) {
+export function QuickCapture({ onCaptured, bucketId }: { onCaptured: (line: string) => void; bucketId?: string }) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   function autoResize(el: HTMLTextAreaElement) {
@@ -33,11 +32,11 @@ export function QuickCapture({ onCaptured }: { onCaptured: () => void }) {
       const created = await api.post<{ title: string; horizon?: string }[]>("/tasks/quick-capture", {
         text: trimmed,
         addToToday: true,
+        bucketId,
       });
       setText("");
       if (textareaRef.current) textareaRef.current.style.height = "auto";
-      setNotice(savedNote(created));
-      onCaptured();
+      onCaptured(savedNote(created));
     } finally {
       setSubmitting(false);
     }
@@ -79,14 +78,20 @@ export function QuickCapture({ onCaptured }: { onCaptured: () => void }) {
       >
         <ArrowRightIcon />
       </button>
-      {notice && <p className="capture-note">{notice}</p>}
     </form>
   );
 }
 
 function savedNote(tasks: { horizon?: string }[]): string {
   const places = [...new Set(tasks.map((t) => PLACE[t.horizon ?? "later"] ?? "Later"))];
-  if (tasks.length === 1) return `Saved to ${places[0]}.`;
-  if (places.length === 1) return `Saved ${tasks.length} to ${places[0]}.`;
-  return `Saved ${tasks.length}. Each one landed in its own time.`;
+  const where = (name: string) => (name === "Today" || name === "Tomorrow" ? "on" : "in");
+  if (tasks.length === 1) {
+    const name = places[0];
+    return `${where(name) === "on" ? "On" : "In"} ${name}.`;
+  }
+  if (places.length === 1) {
+    const name = places[0];
+    return tasks.length === 2 ? `Both ${where(name)} ${name}.` : `${tasks.length} ${where(name)} ${name}.`;
+  }
+  return "Each one found its day.";
 }
