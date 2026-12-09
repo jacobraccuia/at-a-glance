@@ -54,6 +54,12 @@ struct MacAccount: View {
                         }
                         .pickerStyle(.segmented)
                         .onChange(of: model.home) { _, _ in model.noteHomeChange() }
+                        Picker("Time", selection: $model.timeFormat) {
+                            Text("12-hour").tag("12h")
+                            Text("24-hour").tag("24h")
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: model.timeFormat) { _, _ in model.noteTimeFormatChange() }
                     }
                     MacNotifications()
                     section("Buckets") {

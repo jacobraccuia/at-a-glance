@@ -51,6 +51,13 @@ final class AppModel: ObservableObject {
             boardTouched(homeView != oldValue)
         }
     }
+    /// Time format: "12h" or "24h".
+    @Published var timeFormat: String {
+        didSet {
+            UserDefaults.standard.set(timeFormat, forKey: "taskr.timeFormat")
+            boardTouched(timeFormat != oldValue)
+        }
+    }
     /// Hex from the current bucket. Nil on All.
     @Published var bucketTintHex: String?
     /// Set by a widget tap or the morning note. The shell consumes it.
@@ -75,6 +82,7 @@ final class AppModel: ObservableObject {
         let storedMinutes = UserDefaults.standard.object(forKey: "taskr.winMinutes") as? Int
         winMinutes = storedMinutes == 15 || storedMinutes == 45 ? storedMinutes! : 30
         homeView = UserDefaults.standard.string(forKey: "taskr.home") == "today" ? .today : .all
+        timeFormat = UserDefaults.standard.string(forKey: "taskr.timeFormat") ?? "12h"
     }
 
     func restore() async {
@@ -161,6 +169,9 @@ final class AppModel: ObservableObject {
         if let winMinutes = account.winMinutes, winMinutes == 15 || winMinutes == 30 || winMinutes == 45 {
             self.winMinutes = winMinutes
         }
+        if let timeFormat = account.timeFormat, timeFormat == "12h" || timeFormat == "24h" {
+            self.timeFormat = timeFormat
+        }
         applyingBoard = false
     }
 
@@ -185,6 +196,7 @@ final class AppModel: ObservableObject {
             let hideWork: Bool
             let hideFinished: Bool
             let winMinutes: Int
+            let timeFormat: String
             let boardSet: Bool
         }
         let minutes = winMinutes == 15 || winMinutes == 45 ? winMinutes : 30
@@ -194,6 +206,7 @@ final class AppModel: ObservableObject {
             hideWork: hideWork,
             hideFinished: hideFinished,
             winMinutes: minutes,
+            timeFormat: timeFormat,
             boardSet: true
         )
         guard let saved: UserAccount = try? await api.patch("auth/preferences", body: body) else { return }

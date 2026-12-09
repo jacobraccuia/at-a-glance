@@ -11,6 +11,7 @@ struct UserAccount: Codable, Identifiable {
     let hideWork: Bool?
     let hideFinished: Bool?
     let winMinutes: Int?
+    let timeFormat: String?
     /// False until this account has saved board settings. Missing on an older server.
     let boardSet: Bool?
 }
@@ -220,16 +221,23 @@ enum DayStamp {
         }
     }
 
-    static func phrase(_ date: Date, time: Date?) -> String {
+    static func phrase(_ date: Date, time: Date?, format: String? = nil) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) · \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) · \(formatTime(time, format: format))"
     }
 
-    static func shortDay(_ date: Date, time: Date?) -> String {
+    static func shortDay(_ date: Date, time: Date?, format: String? = nil) -> String {
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) \(formatTime(time, format: format))"
+    }
+
+    private static func formatTime(_ time: Date, format: String?) -> String {
+        if format == "24h" {
+            return time.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        }
+        return time.formatted(date: .omitted, time: .shortened)
     }
 
     static func combine(day: Date, time: Date?) -> Date {

@@ -370,7 +370,7 @@ struct MacBoard: View {
     }
 
     private func taskRow(_ task: MacTask, place: Horizon) -> some View {
-        MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed", overdue: MacDue.task(task, zone: model.user?.timezone)) {
+        MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed", overdue: MacDue.task(task, zone: model.user?.timezone), format: model.user?.timeFormat) {
             await model.toggle(task)
         } open: {
             guard !task.id.hasPrefix("local-") else { return }
@@ -396,8 +396,9 @@ struct MacBoard: View {
             zone: model.user?.timezone,
             done: item.status == "completed",
             overdue: MacDue.occurrence(item, zone: model.user?.timezone),
-            overdueNote: MacDue.note(item),
-            repeatLine: item.task?.recurrenceRule.map(MacRepeatPhrase.line)
+            overdueNote: MacDue.note(item, format: model.user?.timeFormat),
+            repeatLine: item.task?.recurrenceRule.map(MacRepeatPhrase.line),
+            format: model.user?.timeFormat
         ) {
             await model.toggle(item)
         } open: {
@@ -621,6 +622,7 @@ struct MacTaskLine: View {
     var overdue = false
     var overdueNote: String? = nil
     var repeatLine: String? = nil
+    var format: String? = nil
     let toggle: () async -> Void
     let open: () -> Void
     @State private var poof = false
@@ -734,10 +736,10 @@ struct MacTaskLine: View {
 
     private var whenLabel: String? {
         if let scheduled = task.attentionDate.flatMap(ISO.date), !madeStamp {
-            return dayText(scheduled, due: false)
+            return dayText(scheduled, due: false, format: format)
         }
         guard let deadline = task.hardDeadline.flatMap(ISO.date) else { return nil }
-        return dayText(deadline, due: true)
+        return dayText(deadline, due: true, format: format)
     }
 
     private var late: Color { Color(red: 0.73, green: 0.38, blue: 0.36) }
@@ -751,10 +753,11 @@ struct MacTaskLine: View {
             .clipShape(Capsule())
     }
 
-    private func dayText(_ date: Date, due: Bool) -> String {
+    private func dayText(_ date: Date, due: Bool, format: String? = nil) -> String {
         let time = MacDay.isDateOnly(date, zone: zone) ? nil : date
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let text = time == nil ? day : "\(day) \(date.formatted(date: .omitted, time: .shortened))"
+        let timeText = time == nil ? "" : (format == "24h" ? date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) : date.formatted(date: .omitted, time: .shortened))
+        let text = time == nil ? day : "\(day) \(timeText)"
         return due ? "Due \(text)" : text
     }
 
@@ -915,10 +918,10 @@ enum MacDay {
         }
     }
 
-    static func phrase(_ date: Date, time: Date?) -> String {
+    static func phrase(_ date: Date, time: Date?, format: String? = nil) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) · \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) · \(formatTime(time, format: format))"
     }
 
     static func combine(day: Date, time: Date?) -> Date {
@@ -932,5 +935,12 @@ enum MacDay {
             parts.minute = 0
         }
         return Calendar.current.date(from: parts) ?? day
+    }
+
+    private static func formatTime(_ time: Date, format: String?) -> String {
+        if format == "24h" {
+            return time.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        }
+        return time.formatted(date: .omitted, time: .shortened)
     }
 }

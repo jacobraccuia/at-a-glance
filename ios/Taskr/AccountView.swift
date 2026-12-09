@@ -23,6 +23,10 @@ struct AccountView: View {
                         Text("Today").tag(BoardView.today)
                         Text("Everything").tag(BoardView.all)
                     }
+                    Picker("Time", selection: $model.timeFormat) {
+                        Text("12-hour").tag("12h")
+                        Text("24-hour").tag("24h")
+                    }
                 }
 
                 Section {

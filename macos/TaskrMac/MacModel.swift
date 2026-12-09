@@ -13,6 +13,7 @@ struct MacUser: Codable {
     let hideWork: Bool?
     let hideFinished: Bool?
     let winMinutes: Int?
+    let timeFormat: String?
     let boardSet: Bool?
 }
 
@@ -195,6 +196,7 @@ final class MacModel: ObservableObject {
     @Published var hideFinished = false
     @Published var look = UserDefaults.standard.string(forKey: "taskr.palette") ?? "auto"
     @Published var home = UserDefaults.standard.string(forKey: "taskr.home") ?? "all"
+    @Published var timeFormat = UserDefaults.standard.string(forKey: "taskr.timeFormat") ?? "12h"
     private var winMinutes = 30
     private var applyingBoard = false
     private var appliedHome = false
@@ -332,6 +334,12 @@ final class MacModel: ObservableObject {
         scheduleBoardPush()
     }
 
+    func noteTimeFormatChange() {
+        UserDefaults.standard.set(timeFormat, forKey: "taskr.timeFormat")
+        guard !applyingBoard else { return }
+        scheduleBoardPush()
+    }
+
     private func adoptBoard() {
         if let user, user.boardSet == true { applyBoard(user) }
     }
@@ -361,6 +369,10 @@ final class MacModel: ObservableObject {
         if let winMinutes = account.winMinutes, winMinutes == 15 || winMinutes == 30 || winMinutes == 45 {
             self.winMinutes = winMinutes
         }
+        if let timeFormat = account.timeFormat, timeFormat == "12h" || timeFormat == "24h" {
+            self.timeFormat = timeFormat
+            UserDefaults.standard.set(timeFormat, forKey: "taskr.timeFormat")
+        }
         applyingBoard = false
     }
 
@@ -381,6 +393,7 @@ final class MacModel: ObservableObject {
             let hideWork: Bool
             let hideFinished: Bool
             let winMinutes: Int
+            let timeFormat: String
             let boardSet: Bool
         }
         let homeValue = home == "today" ? "today" : "all"
@@ -391,6 +404,7 @@ final class MacModel: ObservableObject {
             hideWork: hideWork,
             hideFinished: hideFinished,
             winMinutes: winMinutes == 15 || winMinutes == 45 ? winMinutes : 30,
+            timeFormat: timeFormat,
             boardSet: true
         )
         guard let saved: MacUser = try? await api.patch("auth/preferences", body: body) else { return }
