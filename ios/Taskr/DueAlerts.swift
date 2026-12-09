@@ -117,17 +117,17 @@ enum DueAlerts {
         }
     }
 
-    static func refresh(api: APIClient, accountTimeZone: String?) async {
+    static func refresh(api: APIClient, accountTimeZone: String?, timeStyle: TimeStyle = .standard12h) async {
         await enqueue {
             guard let tasks: [TaskItem] = try? await api.get("tasks?view=all") else { return }
-            await writeAlerts(tasks, accountTimeZone: accountTimeZone)
+            await writeAlerts(tasks, accountTimeZone: accountTimeZone, timeStyle: timeStyle)
             await TaskrCalendar.apply(tasks, accountTimeZone: accountTimeZone)
         }
     }
 
-    static func schedule(_ tasks: [TaskItem], accountTimeZone: String?) async {
+    static func schedule(_ tasks: [TaskItem], accountTimeZone: String?, timeStyle: TimeStyle = .standard12h) async {
         await enqueue {
-            await writeAlerts(tasks, accountTimeZone: accountTimeZone)
+            await writeAlerts(tasks, accountTimeZone: accountTimeZone, timeStyle: timeStyle)
             await TaskrCalendar.apply(tasks, accountTimeZone: accountTimeZone)
         }
     }
@@ -188,7 +188,7 @@ enum DueAlerts {
         let until: String
     }
 
-    private static func writeAlerts(_ tasks: [TaskItem], accountTimeZone: String?) async {
+    private static func writeAlerts(_ tasks: [TaskItem], accountTimeZone: String?, timeStyle: TimeStyle = .standard12h) async {
         guard enabled else {
             await performClear()
             return
@@ -196,7 +196,7 @@ enum DueAlerts {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         pruneSnoozes(openIds: Set(tasks.map(\.id)), now: Date())
-        await performSchedule(tasks, accountTimeZone: accountTimeZone)
+        await performSchedule(tasks, accountTimeZone: accountTimeZone, timeStyle: timeStyle)
     }
 
     private static func performClear() async {
@@ -216,7 +216,7 @@ enum DueAlerts {
         center.removeDeliveredNotifications(withIdentifiers: [nid])
     }
 
-    private static func performSchedule(_ tasks: [TaskItem], accountTimeZone: String?) async {
+    private static func performSchedule(_ tasks: [TaskItem], accountTimeZone: String?, timeStyle: TimeStyle = .standard12h) async {
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
@@ -241,14 +241,14 @@ enum DueAlerts {
 
         for hit in upcoming.prefix(room) {
             if hit.ringing {
-                await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: true)
+                await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: true, timeStyle: timeStyle)
             } else {
-                await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: false, dueLabel: hit.due)
+                await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: false, dueLabel: hit.due, timeStyle: timeStyle)
             }
         }
     }
 
-    private static func scheduleOne(id: String, title: String, fire: Date, ringing: Bool, dueLabel: Date? = nil) async {
+    private static func scheduleOne(id: String, title: String, fire: Date, ringing: Bool, dueLabel: Date? = nil, timeStyle: TimeStyle = .standard12h) async {
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         content.title = title
@@ -256,7 +256,7 @@ enum DueAlerts {
             content.body = "Time for this"
             content.sound = .defaultRingtone
         } else if let dueLabel {
-            content.body = "Due at \(dueLabel.formatted(date: .omitted, time: .shortened))"
+            content.body = "Due at \(DayStamp.formatTime(dueLabel, style: timeStyle))"
             content.sound = .default
         } else {
             content.body = "Time for this"

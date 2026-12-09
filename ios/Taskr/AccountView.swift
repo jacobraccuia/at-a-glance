@@ -23,6 +23,11 @@ struct AccountView: View {
                         Text("Today").tag(BoardView.today)
                         Text("Everything").tag(BoardView.all)
                     }
+                    Picker("Time", selection: $model.timeStyle) {
+                        ForEach(TimeStyle.allCases) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
                 }
 
                 Section {
@@ -162,7 +167,7 @@ private struct NotificationsSettings: View {
         }
         .onChange(of: dueLead) { _, minutes in
             DueAlerts.leadMinutes = minutes
-            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone) }
+            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle) }
         }
         .onChange(of: defaultOn) { _, on in
             if on {
@@ -171,12 +176,12 @@ private struct NotificationsSettings: View {
             } else {
                 DueAlerts.defaultMinutes = nil
             }
-            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone) }
+            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle) }
         }
         .onChange(of: defaultTime) { _, date in
             guard defaultOn else { return }
             DueAlerts.defaultMinutes = DueAlerts.minutes(from: date)
-            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone) }
+            Task { await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle) }
         }
         .onChange(of: calendarOn) { _, on in
             TaskrCalendar.enabled = on
@@ -197,11 +202,11 @@ private struct NotificationsSettings: View {
             let ok = await MorningNudge.requestPermission()
             nudgeDenied = !ok
         }
-        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle)
     }
 
     private func applyCalendar() async {
-        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle)
         calendarDenied = TaskrCalendar.isDenied
     }
 }

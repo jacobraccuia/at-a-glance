@@ -174,19 +174,19 @@ enum MacAlerts {
         Task { await writeMorning(count: count, first: first) }
     }
 
-    static func reschedule(api: MacAPI, zone: String?) async {
+    static func reschedule(api: MacAPI, zone: String?, timeStyle: TimeStyle = .standard12h) async {
         await writeMorning(count: todayCount, first: todayFirst)
         guard let tasks: [MacTask] = try? await api.get("tasks?view=all") else { return }
-        await writeAlerts(tasks, zone: zone)
+        await writeAlerts(tasks, zone: zone, timeStyle: timeStyle)
         await applyCalendar(tasks, zone: zone)
     }
 
-    static func sync(api: MacAPI, zone: String?, todayCount count: Int, todayFirst first: String?) async {
+    static func sync(api: MacAPI, zone: String?, todayCount count: Int, todayFirst first: String?, timeStyle: TimeStyle = .standard12h) async {
         todayCount = count
         todayFirst = first
         await writeMorning(count: count, first: first)
         guard let tasks: [MacTask] = try? await api.get("tasks?view=all") else { return }
-        await writeAlerts(tasks, zone: zone)
+        await writeAlerts(tasks, zone: zone, timeStyle: timeStyle)
         await applyCalendar(tasks, zone: zone)
     }
 
@@ -205,7 +205,7 @@ enum MacAlerts {
         let ringing: Bool
     }
 
-    private static func writeAlerts(_ tasks: [MacTask], zone: String?) async {
+    private static func writeAlerts(_ tasks: [MacTask], zone: String?, timeStyle: TimeStyle = .standard12h) async {
         guard dueEnabled else {
             await clearDue()
             return
@@ -228,17 +228,17 @@ enum MacAlerts {
         }
         center.removeDeliveredNotifications(withIdentifiers: stale)
         for hit in upcoming.prefix(room) {
-            await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: hit.ringing, dueLabel: hit.ringing ? nil : hit.due)
+            await scheduleOne(id: hit.id, title: hit.title, fire: hit.fire, ringing: hit.ringing, dueLabel: hit.ringing ? nil : hit.due, timeStyle: timeStyle)
         }
     }
 
-    private static func scheduleOne(id: String, title: String, fire: Date, ringing: Bool, dueLabel: Date?) async {
+    private static func scheduleOne(id: String, title: String, fire: Date, ringing: Bool, dueLabel: Date?, timeStyle: TimeStyle = .standard12h) async {
         let content = UNMutableNotificationContent()
         content.title = title
         if ringing || dueLabel == nil {
             content.body = "Time for this"
         } else if let dueLabel {
-            content.body = "Due at \(dueLabel.formatted(date: .omitted, time: .shortened))"
+            content.body = "Due at \(MacDay.formatTime(dueLabel, style: timeStyle))"
         }
         content.sound = .default
         content.categoryIdentifier = categoryId

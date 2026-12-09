@@ -51,6 +51,13 @@ final class AppModel: ObservableObject {
             boardTouched(homeView != oldValue)
         }
     }
+    /// Time display format. 12-hour or 24-hour.
+    @Published var timeStyle: TimeStyle {
+        didSet {
+            UserDefaults.standard.set(timeStyle.rawValue, forKey: "taskr.timeStyle")
+            boardTouched(timeStyle != oldValue)
+        }
+    }
     /// Hex from the current bucket. Nil on All.
     @Published var bucketTintHex: String?
     /// Set by a widget tap or the morning note. The shell consumes it.
@@ -75,6 +82,8 @@ final class AppModel: ObservableObject {
         let storedMinutes = UserDefaults.standard.object(forKey: "taskr.winMinutes") as? Int
         winMinutes = storedMinutes == 15 || storedMinutes == 45 ? storedMinutes! : 30
         homeView = UserDefaults.standard.string(forKey: "taskr.home") == "today" ? .today : .all
+        let styleRaw = UserDefaults.standard.string(forKey: "taskr.timeStyle") ?? "12h"
+        timeStyle = TimeStyle(rawValue: styleRaw) ?? .standard12h
     }
 
     func restore() async {
@@ -161,6 +170,9 @@ final class AppModel: ObservableObject {
         if let winMinutes = account.winMinutes, winMinutes == 15 || winMinutes == 30 || winMinutes == 45 {
             self.winMinutes = winMinutes
         }
+        if let timeStyleRaw = account.timeStyle, let style = TimeStyle(rawValue: timeStyleRaw) {
+            self.timeStyle = style
+        }
         applyingBoard = false
     }
 
@@ -185,6 +197,7 @@ final class AppModel: ObservableObject {
             let hideWork: Bool
             let hideFinished: Bool
             let winMinutes: Int
+            let timeStyle: String
             let boardSet: Bool
         }
         let minutes = winMinutes == 15 || winMinutes == 45 ? winMinutes : 30
@@ -194,6 +207,7 @@ final class AppModel: ObservableObject {
             hideWork: hideWork,
             hideFinished: hideFinished,
             winMinutes: minutes,
+            timeStyle: timeStyle.rawValue,
             boardSet: true
         )
         guard let saved: UserAccount = try? await api.patch("auth/preferences", body: body) else { return }

@@ -667,9 +667,9 @@ struct TaskBoardView: View {
             }
             guard fetchGen[key] == gen else { return }
             if target == .all && targetSearch.isEmpty && targetStatus.isEmpty {
-                await DueAlerts.schedule(snap.tasks, accountTimeZone: model.user?.timezone)
+                await DueAlerts.schedule(snap.tasks, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle)
             } else if visible {
-                await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+                await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle)
             }
         } catch is CancellationError {
             return

@@ -54,6 +54,13 @@ struct MacAccount: View {
                         }
                         .pickerStyle(.segmented)
                         .onChange(of: model.home) { _, _ in model.noteHomeChange() }
+                        Picker("Time", selection: $model.timeStyle) {
+                            ForEach(TimeStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: model.timeStyle) { _, _ in model.noteTimeStyleChange() }
                     }
                     MacNotifications()
                     section("Buckets") {
@@ -433,7 +440,7 @@ private struct MacNotifications: View {
     }
 
     private func reschedule() async {
-        await MacAlerts.reschedule(api: model.api, zone: model.user?.timezone)
+        await MacAlerts.reschedule(api: model.api, zone: model.user?.timezone, timeStyle: model.timeStyle)
         denied = await MacAlerts.notificationsDenied()
         calendarDenied = MacAlerts.calendarDenied
     }
@@ -476,7 +483,7 @@ struct MacRecentSheet: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title)
-                            Text("\(row.action) · \(row.at.formatted(date: .omitted, time: .shortened))")
+                            Text("\(row.action) · \(MacDay.formatTime(row.at, style: model.timeStyle))")
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
                         }

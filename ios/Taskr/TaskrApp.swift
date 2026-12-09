@@ -32,7 +32,7 @@ struct TaskrApp: App {
                         if action == "snoozed" {
                             Task {
                                 model.boardRevision += 1
-                                await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+                                await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle)
                             }
                             return
                         }
@@ -73,14 +73,14 @@ struct TaskrApp: App {
         MorningNudge.markOpened()
         if MorningNudge.enabled || DueAlerts.enabled { _ = await MorningNudge.requestPermission() }
         await TodayGlance.refresh(api: model.api, accentHex: model.accentHex)
-        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle)
     }
 
     /// The lock-screen action already saved the complete. This only updates the open board.
     private func refreshAfterComplete(_ id: String) async {
         await LiveTaskControls.end(taskId: id)
         model.boardRevision += 1
-        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone)
+        await DueAlerts.refresh(api: model.api, accountTimeZone: model.user?.timezone, timeStyle: model.timeStyle)
     }
 }
 

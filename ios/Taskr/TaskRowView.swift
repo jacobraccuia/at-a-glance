@@ -208,11 +208,11 @@ struct TaskRowView: View {
         let zone = model.user?.timezone
         if let scheduled = task.attentionDate.flatMap(ISO8601.date), !madeStamp {
             let time = DayStamp.isDateOnly(scheduled, accountTimeZone: zone) ? nil : scheduled
-            return DayStamp.shortDay(scheduled, time: time)
+            return DayStamp.shortDay(scheduled, time: time, style: model.timeStyle)
         }
         guard let deadline = task.hardDeadline.flatMap(ISO8601.date) else { return nil }
         let time = DayStamp.isDateOnly(deadline, accountTimeZone: zone) ? nil : deadline
-        return "Due \(DayStamp.shortDay(deadline, time: time))"
+        return "Due \(DayStamp.shortDay(deadline, time: time, style: model.timeStyle))"
     }
 
     private var meta: some View {
@@ -499,7 +499,7 @@ struct OccurrenceRowView: View {
     private var dueLabel: String? {
         guard let task = occurrence.task, let when = task.attentionDate.flatMap(ISO8601.date) else { return nil }
         guard let due = DueMark.combine(day: occurrence.occurrenceDate, time: when) else { return nil }
-        return DayStamp.shortDay(due, time: due)
+        return DayStamp.shortDay(due, time: due, style: model.timeStyle)
     }
 
     private var occurrenceCaption: String {

@@ -754,7 +754,7 @@ struct MacTaskLine: View {
     private func dayText(_ date: Date, due: Bool) -> String {
         let time = MacDay.isDateOnly(date, zone: zone) ? nil : date
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let text = time == nil ? day : "\(day) \(date.formatted(date: .omitted, time: .shortened))"
+        let text = time == nil ? day : "\(day) \(MacDay.formatTime(date, style: model.timeStyle))"
         return due ? "Due \(text)" : text
     }
 
@@ -898,6 +898,20 @@ private struct MacPulseCard: View {
     }
 }
 
+enum TimeStyle: String, Codable, CaseIterable, Identifiable {
+    case standard12h = "12h"
+    case standard24h = "24h"
+    
+    var id: String { rawValue }
+    
+    var label: String {
+        switch self {
+        case .standard12h: return "12-hour (AM/PM)"
+        case .standard24h: return "24-hour"
+        }
+    }
+}
+
 enum MacDay {
     static func isDateOnly(_ date: Date, zone: String?) -> Bool {
         var calendars = [Calendar.current]
@@ -915,10 +929,21 @@ enum MacDay {
         }
     }
 
-    static func phrase(_ date: Date, time: Date?) -> String {
+    static func phrase(_ date: Date, time: Date?, style: TimeStyle = .standard12h) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) · \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) · \(formatTime(time, style: style))"
+    }
+    
+    static func formatTime(_ time: Date, style: TimeStyle) -> String {
+        switch style {
+        case .standard12h:
+            return time.formatted(date: .omitted, time: .shortened)
+        case .standard24h:
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            return formatter.string(from: time)
+        }
     }
 
     static func combine(day: Date, time: Date?) -> Date {

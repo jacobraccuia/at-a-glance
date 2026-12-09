@@ -56,7 +56,7 @@ struct RecentMovesSheet: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).foregroundStyle(palette.ink)
-                            Text("\(row.action) · \(row.at.formatted(date: .omitted, time: .shortened))")
+                            Text("\(row.action) · \(DayStamp.formatTime(row.at, style: model.timeStyle))")
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
                         }

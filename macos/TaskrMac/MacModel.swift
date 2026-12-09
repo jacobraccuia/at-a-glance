@@ -13,6 +13,7 @@ struct MacUser: Codable {
     let hideWork: Bool?
     let hideFinished: Bool?
     let winMinutes: Int?
+    let timeStyle: String?
     let boardSet: Bool?
 }
 
@@ -195,6 +196,7 @@ final class MacModel: ObservableObject {
     @Published var hideFinished = false
     @Published var look = UserDefaults.standard.string(forKey: "taskr.palette") ?? "auto"
     @Published var home = UserDefaults.standard.string(forKey: "taskr.home") ?? "all"
+    @Published var timeStyle = TimeStyle(rawValue: UserDefaults.standard.string(forKey: "taskr.timeStyle") ?? "12h") ?? .standard12h
     private var winMinutes = 30
     private var applyingBoard = false
     private var appliedHome = false
@@ -331,6 +333,12 @@ final class MacModel: ObservableObject {
         list = home == "today" ? .today : .all
         scheduleBoardPush()
     }
+    
+    func noteTimeStyleChange() {
+        UserDefaults.standard.set(timeStyle.rawValue, forKey: "taskr.timeStyle")
+        guard !applyingBoard else { return }
+        scheduleBoardPush()
+    }
 
     private func adoptBoard() {
         if let user, user.boardSet == true { applyBoard(user) }
@@ -361,6 +369,10 @@ final class MacModel: ObservableObject {
         if let winMinutes = account.winMinutes, winMinutes == 15 || winMinutes == 30 || winMinutes == 45 {
             self.winMinutes = winMinutes
         }
+        if let timeStyleRaw = account.timeStyle, let style = TimeStyle(rawValue: timeStyleRaw) {
+            self.timeStyle = style
+            UserDefaults.standard.set(timeStyleRaw, forKey: "taskr.timeStyle")
+        }
         applyingBoard = false
     }
 
@@ -381,6 +393,7 @@ final class MacModel: ObservableObject {
             let hideWork: Bool
             let hideFinished: Bool
             let winMinutes: Int
+            let timeStyle: String
             let boardSet: Bool
         }
         let homeValue = home == "today" ? "today" : "all"
@@ -391,6 +404,7 @@ final class MacModel: ObservableObject {
             hideWork: hideWork,
             hideFinished: hideFinished,
             winMinutes: winMinutes == 15 || winMinutes == 45 ? winMinutes : 30,
+            timeStyle: timeStyle.rawValue,
             boardSet: true
         )
         guard let saved: MacUser = try? await api.patch("auth/preferences", body: body) else { return }
@@ -557,7 +571,7 @@ final class MacModel: ObservableObject {
             + today.occurrences.filter { $0.status == "completed" }.count
         openCount = openTitles.count
         GlanceStore.publish(titles: openTitles, finished: finished)
-        await MacAlerts.sync(api: api, zone: user?.timezone, todayCount: openTitles.count, todayFirst: openTitles.first)
+        await MacAlerts.sync(api: api, zone: user?.timezone, todayCount: openTitles.count, todayFirst: openTitles.first, timeStyle: timeStyle)
     }
 
     func reveal(_ id: String) async {

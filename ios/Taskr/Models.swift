@@ -1,5 +1,19 @@
 import Foundation
 
+enum TimeStyle: String, Codable, CaseIterable, Identifiable {
+    case standard12h = "12h"
+    case standard24h = "24h"
+    
+    var id: String { rawValue }
+    
+    var label: String {
+        switch self {
+        case .standard12h: return "12-hour (AM/PM)"
+        case .standard24h: return "24-hour"
+        }
+    }
+}
+
 struct UserAccount: Codable, Identifiable {
     let id: String
     let email: String
@@ -13,6 +27,7 @@ struct UserAccount: Codable, Identifiable {
     let winMinutes: Int?
     /// False until this account has saved board settings. Missing on an older server.
     let boardSet: Bool?
+    let timeStyle: String?
 }
 
 struct Bucket: Codable, Identifiable, Hashable {
@@ -220,16 +235,27 @@ enum DayStamp {
         }
     }
 
-    static func phrase(_ date: Date, time: Date?) -> String {
+    static func phrase(_ date: Date, time: Date?, style: TimeStyle = .standard12h) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) · \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) · \(formatTime(time, style: style))"
     }
 
-    static func shortDay(_ date: Date, time: Date?) -> String {
+    static func shortDay(_ date: Date, time: Date?, style: TimeStyle = .standard12h) -> String {
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         guard let time else { return day }
-        return "\(day) \(time.formatted(date: .omitted, time: .shortened))"
+        return "\(day) \(formatTime(time, style: style))"
+    }
+    
+    static func formatTime(_ time: Date, style: TimeStyle) -> String {
+        switch style {
+        case .standard12h:
+            return time.formatted(date: .omitted, time: .shortened)
+        case .standard24h:
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            return formatter.string(from: time)
+        }
     }
 
     static func combine(day: Date, time: Date?) -> Date {
