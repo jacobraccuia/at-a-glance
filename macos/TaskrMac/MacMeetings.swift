@@ -23,6 +23,12 @@ struct MacCreatedConnection: Decodable {
     let webhookSecret: String
 }
 
+struct MacIntegrationNotice: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let kind: String
+}
+
 struct MacReviewCandidate: Decodable, Identifiable {
     struct Preview: Decodable {
         let title: String
@@ -42,6 +48,25 @@ struct MacReviewCandidate: Decodable, Identifiable {
     struct Evidence: Decodable {
         let quote: String?
         let reason: String?
+        let speaker: String?
+        let people: [String]
+
+        init(quote: String?, reason: String?, speaker: String? = nil, people: [String] = []) {
+            self.quote = quote
+            self.reason = reason
+            self.speaker = speaker
+            self.people = people
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            quote = try c.decodeIfPresent(String.self, forKey: .quote)
+            reason = try c.decodeIfPresent(String.self, forKey: .reason)
+            speaker = try c.decodeIfPresent(String.self, forKey: .speaker)
+            people = try c.decodeIfPresent([String].self, forKey: .people) ?? []
+        }
+
+        private enum CodingKeys: String, CodingKey { case quote, reason, speaker, people }
     }
 
     let id: String
@@ -50,7 +75,10 @@ struct MacReviewCandidate: Decodable, Identifiable {
     let publishedPreview: Preview
     let evidence: Evidence?
     let provider: String?
+    let startedAt: String?
     let reviewState: String?
+    let ownerName: String?
+    let ownershipNote: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -66,11 +94,14 @@ struct MacReviewCandidate: Decodable, Identifiable {
             evidence = nil
         }
         provider = try c.decodeIfPresent(String.self, forKey: .provider)
+        startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
         reviewState = try c.decodeIfPresent(String.self, forKey: .reviewState)
+        ownerName = try c.decodeIfPresent(String.self, forKey: .ownerName)
+        ownershipNote = try c.decodeIfPresent(String.self, forKey: .ownershipNote)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, group, publicationOutcome, publishedPreview, evidence, provider, reviewState
+        case id, group, publicationOutcome, publishedPreview, evidence, provider, startedAt, reviewState, ownerName, ownershipNote
     }
 }
 
@@ -169,6 +200,7 @@ struct MacMeetings: View {
             ForEach(candidates) { candidate in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(candidate.publishedPreview.title).font(.headline)
+                    MacFollowUpContext(candidate: candidate, me: model.user?.displayName)
                     if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                         Text(next).font(.caption).foregroundStyle(palette.muted)
                     }
@@ -217,6 +249,7 @@ struct MacMeetings: View {
     private func statusLine(for connection: MacIntegrationConnection) -> String {
         if connection.paused { return "Paused. Nothing new will draft until you resume." }
         if connection.health == "credential_failed" { return "Krisp rejected the key. Paste a new read-only key." }
+        if connection.health == "read_failed" { return "Krisp meetings could not be read. Taskr stopped retrying." }
         if !connection.hasApiKey { return "Connected. Add your Krisp API key next." }
         if !connection.processingEnabled || connection.mode == "off" {
             return "Ready. Start drafting when you want Taskr to read meetings."
@@ -374,14 +407,20 @@ struct MacMeetings: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
+        let leaves = action == "dismiss" || action == "keep_restricted"
+        let snapshot = candidates
+        if leaves {
+            candidates.removeAll { $0.id == id }
+        }
         do {
             try await model.api.postVoid(
                 "integrations/candidates/\(id)/decide",
                 body: DecideMacBody(action: action)
             )
-            await load()
             await model.reload()
+            if !leaves { await load() }
         } catch {
+            if leaves { candidates = snapshot }
             self.error = error.localizedDescription
         }
     }
@@ -413,9 +452,7 @@ struct MacPendingSheet: View {
                     ForEach(items) { candidate in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(candidate.publishedPreview.title).font(.headline)
-                            if let source = macSource(candidate.provider) {
-                                Text(source).font(.caption).foregroundStyle(palette.muted)
-                            }
+                            MacFollowUpContext(candidate: candidate, me: model.user?.displayName)
                             if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                                 Text(next).font(.caption).foregroundStyle(palette.muted)
                             }
@@ -449,11 +486,17 @@ struct MacPendingSheet: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
+        let leaves = action == "dismiss" || action == "keep_restricted"
+        let snapshot = items
+        if leaves {
+            items.removeAll { $0.id == id }
+        }
         do {
             try await model.api.postVoid("integrations/candidates/\(id)/decide", body: DecideMacBody(action: action))
-            await load()
             await onChange()
+            if !leaves { await load() }
         } catch {
+            if leaves { items = snapshot }
             self.error = error.localizedDescription
         }
     }
@@ -483,6 +526,81 @@ private struct DeliveryMacBody: Encodable {
     }
 }
 private struct PauseMacBody: Encodable { let paused: Bool }
+
+private struct MacFollowUpContext: View {
+    @Environment(\.macColors) private var palette
+    let candidate: MacReviewCandidate
+    let me: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(macFollowUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me))
+                .font(.subheadline.weight(.semibold))
+            if let source = macSource(candidate.provider) {
+                Text(macPendingWhen(source, candidate.startedAt))
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+            let people = macNamedPeople(candidate.evidence?.people ?? [])
+            if !people.isEmpty {
+                Text("With \(people.joined(separator: ", "))")
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+            if let note = candidate.ownershipNote, !note.isEmpty {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+    }
+}
+
+private func macNamedPeople(_ names: [String]) -> [String] {
+    var seen = Set<String>()
+    return names.compactMap { raw in
+        guard let name = macNamedPerson(raw) else { return nil }
+        guard seen.insert(name.lowercased()).inserted else { return nil }
+        return name
+    }
+}
+
+private func macNamedPerson(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let trimmed = raw
+        .replacingOccurrences(of: "{{", with: "")
+        .replacingOccurrences(of: "}}", with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return nil }
+    if trimmed.range(of: #"^speaker\s*\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+    return trimmed
+}
+
+private func macFollowUpFor(owner: String?, speaker: String?, me: String?) -> String {
+    let who = macNamedPerson(owner)
+    let said = macNamedPerson(speaker)
+    guard let who else {
+        if let said { return "Said by \(said). Krisp didn't name who it's for." }
+        return "Krisp didn't name who this is for."
+    }
+    let mine = me.map { macNamesMatch(who, $0) } ?? false
+    let lead = mine ? "For you" : "For \(who)"
+    if let said, !macNamesMatch(said, who) {
+        return "\(lead) · said by \(said)"
+    }
+    return lead
+}
+
+private func macNamesMatch(_ a: String, _ b: String) -> Bool {
+    let left = a.lowercased()
+    let right = b.lowercased()
+    return left == right || left.contains(right) || right.contains(left)
+}
+
+private func macPendingWhen(_ source: String, _ startedAt: String?) -> String {
+    guard let startedAt, let date = ISO.date(startedAt) else { return source }
+    return "\(source) · \(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))"
+}
 
 private func macSource(_ provider: String?) -> String? {
     switch provider {

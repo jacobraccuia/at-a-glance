@@ -6,7 +6,7 @@ import { MONTHLY_BUDGET_USD } from "../lib/assistant/live/pricing.js";
 import { acceptMemory } from "../lib/assistant/live/memory.js";
 import { liveKey } from "../lib/assistant/live/openaiHttp.js";
 import { callModeOf } from "../lib/assistant/live/prompts.js";
-import { closeLiveSession, conversationFor, openLiveSession, textTurn } from "../lib/assistant/live/sessions.js";
+import { closeLiveSession, conversationFor, openLiveSession, recentMessages, textTurn } from "../lib/assistant/live/sessions.js";
 
 export const liveRouter = Router();
 
@@ -67,20 +67,18 @@ liveRouter.get("/live/conversation", async (req, res) => {
   const userId = req.session.userId!;
   let conversation = await prisma.assistantConversation.findFirst({
     where: { userId, mode: "conversation" },
-    orderBy: { updatedAt: "desc" },
-    include: {
-      messages: { orderBy: { createdAt: "asc" }, take: 100 },
-      summaryRow: true,
-    },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    include: { summaryRow: true },
   });
   if (!conversation) {
     const created = await conversationFor(userId);
     conversation = await prisma.assistantConversation.findUniqueOrThrow({
       where: { id: created.id },
-      include: { messages: true, summaryRow: true },
+      include: { summaryRow: true },
     });
   }
-  res.json(conversation);
+  const messages = await recentMessages(conversation.id);
+  res.json({ ...conversation, messages });
 });
 
 liveRouter.post("/live/conversation", async (req, res) => {

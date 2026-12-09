@@ -24,6 +24,12 @@ struct CreatedConnection: Decodable {
     let webhookSecret: String
 }
 
+struct IntegrationNotice: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let kind: String
+}
+
 struct ReviewCandidate: Decodable, Identifiable {
     struct Preview: Decodable {
         let title: String
@@ -43,6 +49,25 @@ struct ReviewCandidate: Decodable, Identifiable {
     struct Evidence: Decodable {
         let quote: String?
         let reason: String?
+        let speaker: String?
+        let people: [String]
+
+        init(quote: String?, reason: String?, speaker: String? = nil, people: [String] = []) {
+            self.quote = quote
+            self.reason = reason
+            self.speaker = speaker
+            self.people = people
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            quote = try c.decodeIfPresent(String.self, forKey: .quote)
+            reason = try c.decodeIfPresent(String.self, forKey: .reason)
+            speaker = try c.decodeIfPresent(String.self, forKey: .speaker)
+            people = try c.decodeIfPresent([String].self, forKey: .people) ?? []
+        }
+
+        private enum CodingKeys: String, CodingKey { case quote, reason, speaker, people }
     }
 
     let id: String
@@ -51,7 +76,10 @@ struct ReviewCandidate: Decodable, Identifiable {
     let publishedPreview: Preview
     let evidence: Evidence?
     let provider: String?
+    let startedAt: String?
     let reviewState: String?
+    let ownerName: String?
+    let ownershipNote: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -67,11 +95,14 @@ struct ReviewCandidate: Decodable, Identifiable {
             evidence = nil
         }
         provider = try c.decodeIfPresent(String.self, forKey: .provider)
+        startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
         reviewState = try c.decodeIfPresent(String.self, forKey: .reviewState)
+        ownerName = try c.decodeIfPresent(String.self, forKey: .ownerName)
+        ownershipNote = try c.decodeIfPresent(String.self, forKey: .ownershipNote)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, group, publicationOutcome, publishedPreview, evidence, provider, reviewState
+        case id, group, publicationOutcome, publishedPreview, evidence, provider, startedAt, reviewState, ownerName, ownershipNote
     }
 }
 
@@ -161,6 +192,7 @@ struct MeetingsView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(candidate.publishedPreview.title)
                                     .font(.headline)
+                                followUpContext(candidate)
                                 if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                                     Text(next)
                                         .font(.subheadline)
@@ -256,6 +288,7 @@ struct MeetingsView: View {
     private func statusLine(for connection: IntegrationConnection) -> String {
         if connection.paused { return "Paused. Nothing new will draft until you resume." }
         if connection.health == "credential_failed" { return "Krisp rejected the key. Paste a new read-only key." }
+        if connection.health == "read_failed" { return "Krisp meetings could not be read. Taskr stopped retrying." }
         if !connection.hasApiKey { return "Connected. Add your Krisp API key next." }
         if !connection.processingEnabled || connection.mode == "off" {
             return "Ready. Start drafting when you want Taskr to read meetings."
@@ -414,16 +447,27 @@ struct MeetingsView: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
+        let leaves = action == "dismiss" || action == "keep_restricted"
+        let snapshot = candidates
+        if leaves {
+            candidates.removeAll { $0.id == id }
+        }
         do {
             try await model.api.postVoid(
                 "integrations/candidates/\(id)/decide",
                 body: DecideBody(action: action)
             )
             model.boardRevision += 1
-            await load()
+            if !leaves { await load() }
         } catch {
+            if leaves { candidates = snapshot }
             self.error = error.localizedDescription
         }
+    }
+
+    @ViewBuilder
+    private func followUpContext(_ candidate: ReviewCandidate) -> some View {
+        FollowUpContext(candidate: candidate, me: model.user?.displayName)
     }
 }
 
@@ -450,11 +494,7 @@ struct PendingFollowUpsSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(candidate.publishedPreview.title)
                                 .font(.headline)
-                            if let source = PendingSource.label(candidate.provider) {
-                                Text(source)
-                                    .font(.caption)
-                                    .foregroundStyle(palette.muted)
-                            }
+                            FollowUpContext(candidate: candidate, me: model.user?.displayName)
                             if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                                 Text(next)
                                     .font(.subheadline)
@@ -505,17 +545,100 @@ struct PendingFollowUpsSheet: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
+        let leaves = action == "dismiss" || action == "keep_restricted"
+        let snapshot = items
+        if leaves {
+            items.removeAll { $0.id == id }
+        }
         do {
             try await model.api.postVoid(
                 "integrations/candidates/\(id)/decide",
                 body: DecideBody(action: action)
             )
-            await load()
             await onChange()
+            if !leaves { await load() }
         } catch {
+            if leaves { items = snapshot }
             self.error = error.localizedDescription
         }
     }
+}
+
+private struct FollowUpContext: View {
+    @Environment(\.palette) private var palette
+    let candidate: ReviewCandidate
+    let me: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(followUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.ink)
+            if let source = PendingSource.label(candidate.provider) {
+                Text(pendingWhen(source, candidate.startedAt))
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+            let people = namedPeople(candidate.evidence?.people ?? [])
+            if !people.isEmpty {
+                Text("With \(people.joined(separator: ", "))")
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+            if let note = candidate.ownershipNote, !note.isEmpty {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+    }
+}
+
+private func namedPeople(_ names: [String]) -> [String] {
+    var seen = Set<String>()
+    return names.compactMap { raw in
+        guard let name = namedPerson(raw) else { return nil }
+        let key = name.lowercased()
+        guard seen.insert(key).inserted else { return nil }
+        return name
+    }
+}
+
+private func namedPerson(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let trimmed = raw
+        .replacingOccurrences(of: "{{", with: "")
+        .replacingOccurrences(of: "}}", with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return nil }
+    if trimmed.range(of: #"^speaker\s*\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+    return trimmed
+}
+
+private func followUpFor(owner: String?, speaker: String?, me: String?) -> String {
+    let who = namedPerson(owner)
+    let said = namedPerson(speaker)
+    guard let who else {
+        if let said { return "Said by \(said). Krisp didn't name who it's for." }
+        return "Krisp didn't name who this is for."
+    }
+    let mine = me.map { namesMatch(who, $0) } ?? false
+    let lead = mine ? "For you" : "For \(who)"
+    if let said, !namesMatch(said, who) {
+        return "\(lead) · said by \(said)"
+    }
+    return lead
+}
+
+private func namesMatch(_ a: String, _ b: String) -> Bool {
+    let left = a.lowercased()
+    let right = b.lowercased()
+    return left == right || left.contains(right) || right.contains(left)
+}
+
+private func pendingWhen(_ source: String, _ startedAt: String?) -> String {
+    guard let startedAt, let date = ISO8601.date(startedAt) else { return source }
+    return "\(source) · \(DayStamp.shortDay(date, time: nil))"
 }
 
 private enum PendingSource {

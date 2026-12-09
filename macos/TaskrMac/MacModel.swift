@@ -201,6 +201,7 @@ final class MacModel: ObservableObject {
     @Published var archived: [MacTask] = []
     @Published var openCount: Int?
     @Published var followUps: [MacReviewCandidate] = []
+    @Published var readWarning: MacIntegrationNotice?
     @Published var pulse: MacPulse?
     @Published var error: String?
     @Published var note: String?
@@ -471,6 +472,14 @@ final class MacModel: ObservableObject {
     func refreshFollowUps() async {
         guard let rows: [MacReviewCandidate] = try? await api.get("integrations/candidates?pending=1") else { return }
         followUps = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+        let notices: [MacIntegrationNotice]? = try? await api.get("integrations/notices")
+        readWarning = notices?.first { $0.kind == "read_failed" }
+    }
+
+    func dismissReadWarning() async {
+        guard let notice = readWarning else { return }
+        readWarning = nil
+        try? await api.postVoid("integrations/notices/\(notice.id)/seen")
     }
 
     private func apply(_ snap: MacDisk.Snap) {

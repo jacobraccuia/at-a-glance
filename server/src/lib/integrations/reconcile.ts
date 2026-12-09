@@ -1,6 +1,26 @@
 import { prisma } from "../../db/client.js";
 import type { CandidateDraft } from "./policy.js";
 
+export function normalizeTitle(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export async function taskAlreadyTracked(userId: string, title: string): Promise<boolean> {
+  const needle = normalizeTitle(title);
+  if (needle.length < 3) return false;
+  const tasks = await prisma.task.findMany({
+    where: { userId },
+    select: { title: true },
+  });
+  return tasks.some((task) => {
+    const have = normalizeTitle(task.title);
+    if (!have) return false;
+    if (have === needle) return true;
+    const shorter = Math.min(have.length, needle.length);
+    return shorter >= 12 && (have.includes(needle) || needle.includes(have));
+  });
+}
+
 function normalize(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -44,6 +64,7 @@ export async function upsertCandidateFromDraft(input: {
     evidenceQuote?: string | null;
     speakerLabel?: string | null;
   };
+  people?: string[];
   preview: {
     title: string;
     nextStep: string | null;
@@ -77,13 +98,14 @@ export async function upsertCandidateFromDraft(input: {
           quote: input.draft.evidenceQuote ?? null,
           speaker: input.draft.speakerLabel ?? null,
           reason: input.preview.reason,
+          people: input.people ?? [],
         },
       },
     });
   }
 
   if (match) {
-    if (match.status === "done" || match.status === "dismissed") {
+    if (match.status === "done" || match.status === "dismissed" || match.reviewState === "kept_restricted") {
       // Do not reopen. Optionally add evidence only.
       const evidence = Array.isArray((match.evidence as { sources?: unknown })?.sources)
         ? [...((match.evidence as { sources: unknown[] }).sources)]
@@ -123,6 +145,7 @@ export async function upsertCandidateFromDraft(input: {
           quote: input.draft.evidenceQuote ?? null,
           speaker: input.draft.speakerLabel ?? null,
           reason: input.preview.reason,
+          people: input.people ?? [],
         },
         jobId: input.jobId,
         version: { increment: 1 },
@@ -156,6 +179,7 @@ export async function upsertCandidateFromDraft(input: {
         quote: input.draft.evidenceQuote ?? null,
         speaker: input.draft.speakerLabel ?? null,
         reason: input.preview.reason,
+        people: input.people ?? [],
       },
     },
   });

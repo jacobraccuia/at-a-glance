@@ -91,6 +91,8 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
     let mic: HeldMic
     private var hearReset: Task<Void, Never>?
     private var speakReset: Task<Void, Never>?
+    private var paintTail: Task<Void, Never>?
+    private var stagedTail = ""
     private var silence: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
     private var generation = 0
@@ -138,6 +140,7 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
         audioWatch.removeAll()
         poll?.cancel()
         speakReset?.cancel()
+        paintTail?.cancel()
         commitSpoken()
         let id = sessionId
         sessionId = nil
@@ -411,12 +414,26 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
             commitSpoken()
         }
         liveRole = role
-        liveText += delta
-        caption = liveText
+        stagedTail += delta
+        guard paintTail == nil else { return }
+        paintTail = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.paintTail = nil
+            let next = self.stagedTail
+            guard !next.isEmpty, next != self.liveText else { return }
+            self.liveText = next
+            self.caption = next
+        }
     }
 
     /// Seal the live caption into one bubble. Only extends the last bubble when it is the same utterance.
     private func commitSpoken() {
+        paintTail?.cancel()
+        paintTail = nil
+        liveText = stagedTail
+        caption = stagedTail
+        stagedTail = ""
         let text = liveText.trimmingCharacters(in: .whitespacesAndNewlines)
         if let liveRole, !text.isEmpty {
             if let idx = lines.indices.last, lines[idx].role == liveRole {
@@ -436,6 +453,7 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
         liveRole = nil
         liveText = ""
         caption = ""
+        stagedTail = ""
     }
 
     func sendText(_ text: String) async -> Bool {
@@ -557,8 +575,9 @@ struct LiveTalkSheet: View {
             Color.black.opacity(0.38)
                 .ignoresSafeArea()
             conversation
-                .padding(.top, 96)
+                .padding(.top, 72)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await boot() }
         .onChange(of: callMode) { _, next in
             callHolder.call?.applyMode(next)
@@ -588,13 +607,16 @@ struct LiveTalkSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(spokenLines) { line in
-                            bubble(line.content, role: line.role).id(line.id)
+                            bubble(line.content, role: line.role, live: line.id == "live-tail").id(line.id)
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 20)
                 }
-                .onChange(of: spokenLines.count) { _, _ in scroll(proxy) }
+                .defaultScrollAnchor(.bottom)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: spokenLines.count) { _, _ in scroll(proxy, animated: true) }
+                .onChange(of: callHolder.call?.liveText) { _, _ in scroll(proxy, animated: false) }
             }
 
             HStack(spacing: 8) {
@@ -671,8 +693,10 @@ struct LiveTalkSheet: View {
         callHolder.call?.mic.setSpeaker(speakerOn)
     }
 
-    private func bubble(_ text: String, role: String) -> some View {
+    private func bubble(_ text: String, role: String, live: Bool) -> some View {
         Text(text)
+            .multilineTextAlignment(role == "user" ? .trailing : .leading)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .foregroundStyle(role == "user" ? Color.white : palette.ink)
@@ -685,11 +709,16 @@ struct LiveTalkSheet: View {
             }
             .frame(maxWidth: 300, alignment: role == "user" ? .trailing : .leading)
             .frame(maxWidth: .infinity, alignment: role == "user" ? .trailing : .leading)
+            .animation(live ? .easeOut(duration: 0.18) : nil, value: text)
     }
 
-    private func scroll(_ proxy: ScrollViewProxy) {
+    private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
         guard let target = spokenLines.last?.id else { return }
-        withAnimation(.easeOut(duration: 0.2)) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.22)) {
+                proxy.scrollTo(target, anchor: .bottom)
+            }
+        } else {
             proxy.scrollTo(target, anchor: .bottom)
         }
     }

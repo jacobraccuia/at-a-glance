@@ -39,7 +39,9 @@ Meeting follow-through can add tasks with `POST /api/ingest/meetings`.
 New items go to **Work** and **Later**. The same `MT-` id does not create a
 second task. Krisp lives under Account → Integrations / Meetings: connect,
 save a read-only key once, then **Start drafting from Krisp**. Follow-ups
-land in review before any task is created. See `docs/krisp.md`. Legacy
+land in review before any task is created. A pending row shows who it is
+for, who was in the meeting, and the meeting day. Add puts that follow-up
+on Today. See `docs/krisp.md`. Legacy
 ingest stays until cutover.
 
 ## Prerequisites

@@ -31,7 +31,11 @@ interface Candidate {
   reviewState: string;
   publicationOutcome: string;
   publishedPreview: { title: string; nextStep: string | null; contact: string | null };
-  evidence: { quote?: string | null; reason?: string | null } | null;
+  evidence: { quote?: string | null; reason?: string | null; speaker?: string | null; people?: string[] } | null;
+  startedAt?: string | null;
+  provider?: string | null;
+  ownerName?: string | null;
+  ownershipNote?: string | null;
   processingState: string;
 }
 
@@ -41,9 +45,46 @@ interface Notice {
   kind: string;
 }
 
+function namedPerson(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.replace(/\{\{|\}\}/g, "").trim();
+  if (!trimmed || /^speaker\s*\d+$/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+function namedPeople(names: string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names ?? []) {
+    const name = namedPerson(raw);
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+  }
+  return out;
+}
+
+function namesMatch(a: string, b: string): boolean {
+  const left = a.toLowerCase();
+  const right = b.toLowerCase();
+  return left === right || left.includes(right) || right.includes(left);
+}
+
+function followUpFor(candidate: Candidate): string {
+  const who = namedPerson(candidate.ownerName);
+  const said = namedPerson(candidate.evidence?.speaker);
+  if (!who) {
+    return said ? `Said by ${said}. Krisp didn't name who it's for.` : "Krisp didn't name who this is for.";
+  }
+  const lead = `For ${who}`;
+  if (said && !namesMatch(said, who)) return `${lead} · said by ${said}`;
+  return lead;
+}
+
 function statusLine(krisp: Connection): string {
   if (krisp.paused) return "Paused. Nothing new will draft until you resume.";
   if (krisp.health === "credential_failed") return "Krisp rejected the key. Paste a new read-only key.";
+  if (krisp.health === "read_failed") return "Krisp meetings could not be read. Taskr stopped retrying.";
   if (!krisp.hasApiKey) return "Connected. Add your Krisp API key next.";
   if (!krisp.processingEnabled || krisp.mode === "off") {
     return "Ready. Start drafting when you want Taskr to read meetings.";
@@ -143,10 +184,14 @@ export function MeetingsPage() {
 
   async function decide(id: string, action: string) {
     setError(null);
+    const leaves = action === "dismiss" || action === "keep_restricted";
+    const snapshot = candidates;
+    if (leaves) setCandidates((rows) => rows.filter((row) => row.id !== id));
     try {
       await api.post(`/integrations/candidates/${id}/decide`, { action });
-      await refresh();
+      if (!leaves) await refresh();
     } catch (err) {
+      if (leaves) setCandidates(snapshot);
       setError(err instanceof Error ? err.message : "Could not save decision");
     }
   }
@@ -243,6 +288,16 @@ export function MeetingsPage() {
             <li key={candidate.id}>
               <span>
                 <strong>{candidate.publishedPreview.title}</strong>
+                <p className="small">{followUpFor(candidate)}</p>
+                {candidate.startedAt ? (
+                  <p className="muted small">
+                    {(candidate.provider === "gmail" ? "Gmail" : candidate.provider === "slack" ? "Slack" : "Krisp")} · {new Date(candidate.startedAt).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+                  </p>
+                ) : null}
+                {namedPeople(candidate.evidence?.people).length > 0 ? (
+                  <p className="muted small">With {namedPeople(candidate.evidence?.people).join(", ")}</p>
+                ) : null}
+                {candidate.ownershipNote ? <p className="muted small">{candidate.ownershipNote}</p> : null}
                 {candidate.publishedPreview.nextStep ? (
                   <p className="muted small">{candidate.publishedPreview.nextStep}</p>
                 ) : null}

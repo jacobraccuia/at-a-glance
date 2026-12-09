@@ -7,7 +7,8 @@ import { decidePublication, resolvePolicy, parseExclusionRules } from "./policy.
 import { createNotice, publishCandidateToTask } from "./publish.js";
 import { backoffMs, claimNextJob, finishJob, scheduleRetry } from "./queue.js";
 import { isExcludedByContent, isExcludedByMetadata } from "./scope.js";
-import { upsertCandidateFromDraft } from "./reconcile.js";
+import { taskAlreadyTracked, upsertCandidateFromDraft } from "./reconcile.js";
+import { onOrAfterDay } from "../timezone.js";
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
@@ -57,6 +58,14 @@ async function processJob(job: Claimed) {
 
   if (!policy.processingAllowed) {
     await finishJob(job.id, "failed", { errorCategory: "processing_disabled", errorMessage: "Processing permission is off" });
+    return;
+  }
+
+  const prefsForDay = await prisma.userPreferences.findUnique({ where: { userId: connection.userId } });
+  const zone = prefsForDay?.timezone ?? "America/Los_Angeles";
+  if (!job.source.startedAt || !onOrAfterDay(job.source.startedAt, zone)) {
+    await excludeSource(job.sourceId, "before_dec_1");
+    await finishJob(job.id, "excluded", { errorCategory: "excluded", errorMessage: "Meeting is before December 1" });
     return;
   }
 
@@ -157,16 +166,30 @@ async function processJob(job: Claimed) {
     });
 
     if (!extracted.ok) {
-      const category = extracted.error.includes("INTEGRATION_MODEL") || extracted.error.includes("OPENAI")
-        ? "credential"
-        : extracted.error === "invalid_model_output"
-          ? "invalid_model_output"
-          : "transient";
-      if (category === "credential" || category === "invalid_model_output") {
-        await finishJob(job.id, "failed", { errorCategory: category, errorMessage: extracted.error });
+      const message = extracted.error;
+      const credential = message.includes("INTEGRATION_MODEL") || message.includes("OPENAI_API_KEY");
+      const permanent = credential || permanentReadError(message);
+      if (permanent || job.attempts >= 5) {
+        const category = credential ? "credential" : permanent ? "read_failed" : "transient";
+        await finishJob(job.id, "failed", { errorCategory: category, errorMessage: message });
+        if (credential) {
+          await prisma.integrationConnection.update({
+            where: { id: connection.id },
+            data: { health: "credential_failed" },
+          });
+          await createNotice({
+            userId: connection.userId,
+            connectionId: connection.id,
+            kind: "credential_failed",
+            title: "Krisp credentials need attention",
+            dedupeKey: `credential:${connection.id}`,
+          });
+        } else {
+          await warnReadFailed(connection);
+        }
         return;
       }
-      await scheduleRetry(job.id, category, extracted.error, backoffMs(job.attempts, category));
+      await scheduleRetry(job.id, "transient", message, backoffMs(job.attempts, "transient"));
       return;
     }
 
@@ -201,6 +224,7 @@ async function processJob(job: Claimed) {
         speakerLabel: raw.speakerLabel,
         containsRestrictedHint: Boolean(raw.containsRestrictedHint),
       };
+      if (await taskAlreadyTracked(connection.userId, raw.title)) continue;
       const preview = decidePublication(draft, policy);
       const candidate = await upsertCandidateFromDraft({
         userId: connection.userId,
@@ -208,6 +232,7 @@ async function processJob(job: Claimed) {
         jobId: job.id,
         draft,
         preview,
+        people: meetingPeople(content.speakers),
       });
 
       if (
@@ -256,6 +281,10 @@ async function processJob(job: Claimed) {
       where: { id: connection.id },
       data: { lastSuccessAt: new Date(), health: "ok" },
     });
+    await prisma.integrationNotice.updateMany({
+      where: { userId: connection.userId, dedupeKey: `read:${connection.id}`, seenAt: null },
+      data: { seenAt: new Date() },
+    });
 
     if (connection.mode !== "shadow" && createdForNotice > 0) {
       await createNotice({
@@ -268,6 +297,11 @@ async function processJob(job: Claimed) {
     }
   } catch (error) {
     if (error instanceof KrispApiError && error.status === 429) {
+      if (job.attempts >= 8) {
+        await finishJob(job.id, "failed", { errorCategory: "rate_limit", errorMessage: error.message });
+        await warnReadFailed(connection);
+        return;
+      }
       await scheduleRetry(job.id, "rate_limit", error.message, error.retryAfterMs ?? backoffMs(job.attempts, "rate_limit"));
       return;
     }
@@ -287,8 +321,46 @@ async function processJob(job: Claimed) {
       });
       return;
     }
+    if (job.attempts >= 5) {
+      await finishJob(job.id, "failed", { errorCategory: "transient", errorMessage: message });
+      await warnReadFailed(connection);
+      return;
+    }
     await scheduleRetry(job.id, "transient", message, backoffMs(job.attempts, "transient"));
   }
+}
+
+export function meetingPeople(speakers: Record<string, string>): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const raw of Object.values(speakers)) {
+    const name = raw.replace(/\{\{|\}\}/g, "").trim();
+    if (!name || /^speaker\s*\d+$/i.test(name)) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names.slice(0, 12);
+}
+
+function permanentReadError(message: string): boolean {
+  return /responses 400|invalid schema|invalid_model_output/i.test(message);
+}
+
+async function warnReadFailed(connection: { id: string; userId: string }) {
+  await prisma.integrationConnection.update({
+    where: { id: connection.id },
+    data: { health: "read_failed" },
+  });
+  await createNotice({
+    userId: connection.userId,
+    connectionId: connection.id,
+    kind: "read_failed",
+    title: "Krisp meetings could not be read",
+    body: "Taskr stopped retrying so it would not keep failing in the background.",
+    dedupeKey: `read:${connection.id}`,
+  });
 }
 
 async function excludeSource(sourceId: string, reason: string) {

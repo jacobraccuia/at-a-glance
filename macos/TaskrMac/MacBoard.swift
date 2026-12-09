@@ -122,6 +122,24 @@ struct MacBoard: View {
             if filtersOpen {
                 filters
             }
+            if model.bucketSpot != "__archive", let warning = model.readWarning {
+                Button { Task { await model.dismissReadWarning() } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text(warning.title)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                    }
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(red: 0.73, green: 0.38, blue: 0.36).opacity(0.18))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
             if model.bucketSpot != "__archive", !model.followUps.isEmpty {
                 Button { followUpsOpen = true } label: {
                     HStack(spacing: 8) {

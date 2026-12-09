@@ -78,7 +78,7 @@ export async function extractCandidates(input: {
         schema: {
           type: "object",
           additionalProperties: false,
-          required: ["candidates"],
+          required: ["coverageNote", "candidates"],
           properties: {
             coverageNote: { type: ["string", "null"] },
             candidates: {
@@ -86,7 +86,7 @@ export async function extractCandidates(input: {
               items: {
                 type: "object",
                 additionalProperties: false,
-                required: ["title", "nextStep", "contact", "group", "ownerName", "personalOwner", "ownershipConfidence", "ownershipNote", "priority", "priorityBasis", "dueText", "deadlineType", "evidenceQuote", "speakerLabel"],
+                required: ["title", "nextStep", "contact", "group", "ownerName", "personalOwner", "ownershipConfidence", "ownershipNote", "priority", "priorityBasis", "dueText", "deadlineType", "evidenceQuote", "speakerLabel", "containsRestrictedHint"],
                 properties: {
                   title: { type: "string" },
                   nextStep: { type: ["string", "null"] },

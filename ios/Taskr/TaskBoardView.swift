@@ -29,6 +29,7 @@ struct TaskBoardView: View {
     @State private var pulse: TaskPulse?
     @State private var followUps: [ReviewCandidate] = []
     @State private var followUpsOpen = false
+    @State private var readWarning: IntegrationNotice?
     /// Starts shut. Opening shows a short page, then more as that page reaches the screen.
     @State private var doneOpen = false
     @State private var doneLimit = 10
@@ -221,6 +222,24 @@ struct TaskBoardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 titleRow
+                if let readWarning, !showingArchive {
+                    Button {
+                        Task { await dismissWarning(readWarning) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                            Text(readWarning.title)
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                        }
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(Color(red: 0.73, green: 0.38, blue: 0.36).opacity(0.18))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
                 if !showingArchive && !followUps.isEmpty {
                     Button {
                         followUpsOpen = true
@@ -551,6 +570,13 @@ struct TaskBoardView: View {
     private func refreshFollowUps() async {
         guard let rows: [ReviewCandidate] = try? await model.api.get("integrations/candidates?pending=1") else { return }
         followUps = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+        let notices: [IntegrationNotice]? = try? await model.api.get("integrations/notices")
+        readWarning = notices?.first { $0.kind == "read_failed" }
+    }
+
+    private func dismissWarning(_ notice: IntegrationNotice) async {
+        readWarning = nil
+        try? await model.api.postVoid("integrations/notices/\(notice.id)/seen")
     }
 
     /// Paint the last saved Today and Everything lists before the network answers.

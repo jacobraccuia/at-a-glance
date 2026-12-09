@@ -11,6 +11,7 @@ import {
   startOfDayInTimeZone,
 } from "../lib/timezone.js";
 import { parseConversationMessage } from "../lib/assistant/conversationParser.js";
+import { recentMessages } from "../lib/assistant/live/sessions.js";
 import { executeAssistantPlan, fallbackPlanFromText, isChatter } from "../lib/assistant/executor.js";
 import { DEFAULT_EASY_WIN_MINUTES, rankEasyWins } from "../lib/assistant/easyWins.js";
 import { bucketIdsByName } from "../lib/bucketFilter.js";
@@ -44,16 +45,15 @@ assistantRouter.get("/conversation", async (req, res) => {
   const userId = req.session.userId!;
   let conversation = await prisma.assistantConversation.findFirst({
     where: { userId, mode: "quick" },
-    orderBy: { updatedAt: "desc" },
-    include: { messages: { orderBy: { createdAt: "asc" }, take: 100 } },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
   });
   if (!conversation) {
     conversation = await prisma.assistantConversation.create({
       data: { userId, mode: "quick" },
-      include: { messages: true },
     });
   }
-  res.json(conversation);
+  const messages = await recentMessages(conversation.id);
+  res.json({ ...conversation, messages });
 });
 
 assistantRouter.post("/conversation/new", async (req, res) => {

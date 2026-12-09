@@ -8,6 +8,14 @@ export function getCurrentDateInTimeZone(tz: string, now: Date = new Date()): st
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(now); // "YYYY-MM-DD"
 }
 
+/** Krisp follow-ups before this calendar day are not turned into pending tasks. */
+export const KRISP_KEEP_FROM = "2026-12-01";
+
+export function onOrAfterDay(date: Date, timeZone: string, day = KRISP_KEEP_FROM): boolean {
+  const zone = validTimeZone(timeZone) ? timeZone : "America/Los_Angeles";
+  return getCurrentDateInTimeZone(zone, date) >= day;
+}
+
 /** True when tz is an IANA zone the runtime can use. A bad value must not replace the saved zone. */
 export function validTimeZone(tz: string): boolean {
   if (!tz || tz.length > 100) return false;

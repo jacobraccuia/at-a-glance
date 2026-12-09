@@ -14,7 +14,7 @@ import { usableSecret } from "../../lib/integrations/mail/token.js";
 import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
 import { enqueueSourceJob } from "../../lib/integrations/queue.js";
 import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
-import { decidePublication } from "../../lib/integrations/policy.js";
+import { onOrAfterDay } from "../../lib/timezone.js";
 
 export const connectionsRouter = Router();
 connectionsRouter.use(requireAuth);
@@ -218,7 +218,7 @@ connectionsRouter.post("/:id/disconnect", async (req, res) => {
 
 const discoveryRunning = new Set<string>();
 
-async function scanHistory(provider: string, connectionId: string, apiKey: string, from: string | undefined) {
+async function scanHistory(provider: string, connectionId: string, apiKey: string, from: string | undefined, timeZone: string) {
   const adapter = adapterFor(provider);
   let cursor: string | undefined;
   const pageLimit = provider === "krisp" ? 20 : 1;
@@ -241,6 +241,14 @@ async function scanHistory(provider: string, connectionId: string, apiKey: strin
         },
         update: {},
       });
+      const started = item.startedAt ? new Date(item.startedAt) : null;
+      if (!started || !onOrAfterDay(started, timeZone)) {
+        await prisma.sourceRecord.update({
+          where: { id: source.id },
+          data: { processingState: "excluded", exclusionState: "before_dec_1" },
+        });
+        continue;
+      }
       await enqueueSourceJob({ connectionId, sourceId: source.id });
     }
     if (!result.nextCursor) {
@@ -264,11 +272,12 @@ connectionsRouter.post("/:id/discover", async (req, res) => {
     return res.json({ ok: true, started: true, already: true });
   }
   const apiKey = await usableSecret(connection);
+  const prefs = await prisma.userPreferences.findUnique({ where: { userId: connection.userId } });
   const from = connection.discoveryWatermark
     ? new Date(connection.discoveryWatermark.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
     : undefined;
   discoveryRunning.add(connection.id);
-  void scanHistory(connection.provider, connection.id, apiKey, from)
+  void scanHistory(connection.provider, connection.id, apiKey, from, prefs?.timezone ?? "America/Los_Angeles")
     .catch((error) => {
       console.error("discover failed", connection.provider, connection.id, error);
     })
@@ -306,6 +315,11 @@ connectionsRouter.get("/candidates", async (req, res) => {
       },
       sourceId: row.sourceId,
       provider: row.source.connection.provider,
+      startedAt: row.source.startedAt,
+      ownerName: row.ownerName,
+      ownershipNote: row.ownershipNote,
+      speaker: evidenceAllowed ? speakerOf(row.evidence) : null,
+      people: evidenceAllowed ? peopleOf(row.evidence) : [],
       processingState: row.source.processingState,
       evidence: evidenceAllowed ? row.evidence : null,
       legacyExternalId: row.legacyExternalId,
@@ -377,28 +391,12 @@ connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
     reason: "Reviewer approved publication",
   };
 
-  // Guard: do not publish a title that still looks restricted unless the reviewer edited it.
-  const check = decidePublication(
-    {
-      title: preview.title,
-      nextStep: preview.nextStep,
-      contact: preview.contact,
-      group: "my_actions",
-      ownershipConfidence: "explicit",
-      containsRestrictedHint: parsed.data.action !== "edit_publish" && /acquisition|offer|term sheet|confidential/i.test(preview.title),
-    },
-    {
-      processingAllowed: true,
-      publicationMode: "review",
-      automaticPublish: false,
-      exclusionRules: {},
-      selection: {},
-      retentionDays: null,
-      allowSharedMeetings: false,
-    }
-  );
-  if (check.outcome !== "publish" && parsed.data.action === "publish") {
-    return res.status(409).json({ error: check.reason, publishedPreview: check });
+  // The person already reviewed it by tapping Add. Hold only a title that still looks confidential.
+  if (parsed.data.action === "publish" && /acquisition|offer|term sheet|confidential/i.test(preview.title)) {
+    return res.status(409).json({
+      error: "This title looks confidential. Edit it before adding.",
+      publishedPreview: preview,
+    });
   }
 
   const result = await publishCandidateToTask({
@@ -523,6 +521,19 @@ type ConnectionRow = {
   apiKeyCiphertext?: string | null;
   policies?: { publicationMode: string; automaticPublish: boolean }[];
 };
+
+function speakerOf(evidence: unknown): string | null {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return null;
+  const speaker = (evidence as { speaker?: unknown }).speaker;
+  return typeof speaker === "string" && speaker.trim() ? speaker : null;
+}
+
+function peopleOf(evidence: unknown): string[] {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return [];
+  const people = (evidence as { people?: unknown }).people;
+  if (!Array.isArray(people)) return [];
+  return people.filter((name): name is string => typeof name === "string" && name.trim().length > 0).slice(0, 12);
+}
 
 function publicConnection(
   req: { protocol: string; get: (name: string) => string | undefined },

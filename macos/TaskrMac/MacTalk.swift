@@ -76,7 +76,7 @@ struct MacTalk: View {
     private func load() async {
         struct Me: Decodable { let personalityId: String? }
         struct Person: Decodable { let id: String; let name: String }
-        if let conversation: MacConversation = try? await model.api.get("assistant/conversation") {
+        if let conversation: MacConversation = try? await model.api.get("assistant/live/conversation") {
             conversationId = conversation.id
             messages = conversation.messages.map {
                 MacChat(id: $0.id, role: $0.role, content: $0.content, actions: $0.actions)
@@ -96,16 +96,16 @@ struct MacTalk: View {
         draft = ""
         error = nil
         messages.append(MacChat(id: "temp-\(UUID().uuidString)", role: "user", content: text, actions: nil))
-        struct Body: Encodable { let text: String; let conversationId: String? }
+        struct Body: Encodable { let text: String; let conversationId: String?; let mode: String }
         do {
             let reply: MacReply = try await model.api.post(
-                "assistant/message",
-                body: Body(text: text, conversationId: conversationId)
+                "assistant/live/text",
+                body: Body(text: text, conversationId: conversationId, mode: "talk")
             )
             conversationId = reply.conversationId
             messages.removeAll { $0.id.hasPrefix("temp-") }
             messages.append(MacChat(id: UUID().uuidString, role: "user", content: text, actions: nil))
-            messages.append(MacChat(id: reply.message.id, role: "assistant", content: reply.message.content, actions: reply.executed))
+            messages.append(MacChat(id: reply.message.id, role: "assistant", content: reply.message.content, actions: reply.executed ?? []))
             await model.reload()
         } catch {
             messages.removeAll { $0.id.hasPrefix("temp-") }
@@ -117,7 +117,7 @@ struct MacTalk: View {
 
     private func newChat() async {
         struct Body: Encodable { let note: String? }
-        if let created: MacConversation = try? await model.api.post("assistant/conversation/new", body: Body(note: nil)) {
+        if let created: MacConversation = try? await model.api.post("assistant/live/conversation", body: Body(note: nil)) {
             conversationId = created.id
             messages = []
         }
@@ -188,5 +188,5 @@ struct MacConversation: Decodable {
 struct MacReply: Decodable {
     let conversationId: String
     let message: MacConversation.Stored
-    let executed: [MacAction]
+    let executed: [MacAction]?
 }

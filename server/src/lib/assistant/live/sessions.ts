@@ -17,6 +17,16 @@ import { LiveSideband, sidebandFor } from "./sideband.js";
 const LIVE_URL = "https://api.openai.com/v1/live/sessions";
 const BACKEND_MODEL = "gpt-6-luna";
 
+/** Newest messages, oldest of that window first, so the client opens at the end. */
+export async function recentMessages(conversationId: string, take = 100) {
+  const rows = await prisma.assistantMessage.findMany({
+    where: { conversationId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take,
+  });
+  return rows.reverse();
+}
+
 async function prefsFor(userId: string) {
   const prefs = await prisma.userPreferences.findUnique({ where: { userId } });
   return {

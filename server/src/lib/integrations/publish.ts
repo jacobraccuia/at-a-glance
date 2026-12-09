@@ -69,6 +69,7 @@ export async function publishCandidateToTask(input: {
         notes,
         origin: "import",
         status: "active",
+        attentionDate: new Date(),
         externalKey: input.legacyExternalId ?? null,
       },
     });
