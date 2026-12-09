@@ -1,5 +1,5 @@
 import { prisma } from "../../db/client.js";
-import { ensureDefaultBucket } from "../defaultBucket.js";
+import { ensureWorkBucket } from "../defaultBucket.js";
 import { logTaskEvent } from "../taskEvents.js";
 import type { PublishPreview } from "./policy.js";
 
@@ -54,7 +54,7 @@ export async function publishCandidateToTask(input: {
     }
   }
 
-  const home = await ensureDefaultBucket(input.userId);
+  const work = await ensureWorkBucket(input.userId);
   const notes = [input.preview.nextStep ? `Next: ${input.preview.nextStep}` : null, input.preview.contact ? `Contact: ${input.preview.contact}` : null]
     .filter(Boolean)
     .join("\n")
@@ -64,12 +64,11 @@ export async function publishCandidateToTask(input: {
     const created = await tx.task.create({
       data: {
         userId: input.userId,
-        bucketId: home.id,
+        bucketId: work.id,
         title: input.preview.title.slice(0, 500),
         notes,
         origin: "import",
         status: "active",
-        attentionDate: new Date(),
         externalKey: input.legacyExternalId ?? null,
       },
     });

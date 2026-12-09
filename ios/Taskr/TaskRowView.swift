@@ -190,6 +190,7 @@ struct TaskRowView: View {
         }
         if let wait = task.waitingOn, !wait.isEmpty { return true }
         if let notes = task.notes, !notes.isEmpty { return true }
+        if task.featureRequest != nil { return true }
         if let name = task.bucket?.name, !name.isEmpty { return true }
         if task.status == .completed, ISO8601.doneIn(from: task.createdAt, to: task.completedAt) != nil { return true }
         return false
@@ -232,6 +233,7 @@ struct TaskRowView: View {
                     bucketPill(bucket)
                 }
                 if let notes = task.notes, !notes.isEmpty { pill("Has notes") }
+                if let mark = task.featureRequest { featurePill(mark) }
         }
         .font(.caption2)
     }
@@ -253,6 +255,16 @@ struct TaskRowView: View {
             .padding(.vertical, 2)
             .background(palette.accentSoft)
             .clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    private func featurePill(_ mark: FeatureMark) -> some View {
+        let label = mark.status == "ready" ? "Ready" : (mark.status == "queued" || mark.status == "running" ? "Building" : "Saved")
+        if mark.status == "ready", let raw = mark.prUrl, let url = URL(string: raw) {
+            Link(destination: url) { pill(label) }
+        } else {
+            pill(label)
+        }
     }
 
     private func bucketPill(_ bucket: Bucket) -> some View {

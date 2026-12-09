@@ -86,6 +86,7 @@ export function backendInstructions(input: {
     modeLine(mode),
     `Today is ${input.todayISO} in ${input.timezone}. Buckets: ${input.bucketNames.join(", ") || "Main"}.`,
     "Classify the latest request before any tool call:",
+    "- a change to Taskr itself ('feature', 'I need the ability to', 'the app should'): call file_feature once. Do not also call create_task.",
     "- a list, 'I have to', 'I need to', or 'add': call create_task for every item. Do not ask.",
     "- a question about their list or plans: list or search first if needed, then answer with substance.",
     "- maybe, probably, or someday: do not write.",

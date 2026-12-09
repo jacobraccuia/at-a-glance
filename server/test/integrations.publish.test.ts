@@ -62,11 +62,15 @@ describe("publish and exclusion", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    const task = await prisma.task.findUnique({ where: { id: result.taskId } });
+    const task = await prisma.task.findUnique({
+      where: { id: result.taskId },
+      include: { bucket: true },
+    });
     expect(task?.title).toBe("Contact Blackstone");
     expect(task?.notes).toContain("Contact Blackstone");
     expect(task?.notes).not.toContain("RESTRICTED_EVIDENCE_TEXT");
-    expect(task?.bucketId).toBeTruthy();
+    expect(task?.bucket?.name).toBe("Work");
+    expect(task?.attentionDate).toBeNull();
 
     const again = await publishCandidateToTask({
       userId: user.id,

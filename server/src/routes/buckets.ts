@@ -2,12 +2,14 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { ensureFeatureBucket, FEATURE_BUCKET_NAME } from "../lib/features/requests.js";
 
 export const bucketsRouter = Router();
 bucketsRouter.use(requireAuth);
 
 bucketsRouter.get("/", async (req, res) => {
   const includeArchived = req.query.includeArchived === "true";
+  await ensureFeatureBucket(req.session.userId!);
   const buckets = await prisma.bucket.findMany({
     where: {
       userId: req.session.userId!,
@@ -85,7 +87,7 @@ bucketsRouter.post("/:id/archive", async (req, res) => {
   if (!bucket) {
     return res.status(404).json({ error: "Bucket not found" });
   }
-  if (bucket.isDefault) {
+  if (bucket.isDefault || bucket.name === FEATURE_BUCKET_NAME) {
     return res.status(400).json({ error: "This bucket stays. Rename it instead." });
   }
   const updated = await prisma.bucket.update({
@@ -99,7 +101,9 @@ bucketsRouter.delete("/:id", async (req, res) => {
   const userId = req.session.userId!;
   const bucket = await prisma.bucket.findFirst({ where: { id: req.params.id, userId } });
   if (!bucket) return res.status(404).json({ error: "Bucket not found" });
-  if (bucket.isDefault) return res.status(400).json({ error: "This bucket stays. Rename it instead." });
+  if (bucket.isDefault || bucket.name === FEATURE_BUCKET_NAME) {
+    return res.status(400).json({ error: "This bucket stays. Rename it instead." });
+  }
   await prisma.bucket.delete({ where: { id: bucket.id } });
   res.json({ ok: true });
 });

@@ -15,7 +15,7 @@ import {
 } from "../../tasks/service.js";
 import type { HorizonName } from "../../horizons.js";
 
-const MUTATIONS = new Set(["create_task", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
+const MUTATIONS = new Set(["create_task", "file_feature", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
 export const MAX_MUTATIONS_PER_DELEGATION = 12;
 
 const dropTokens = new Map<string, { userId: string; taskId: string; expires: number }>();
@@ -131,6 +131,18 @@ export async function executeTool(userId: string, name: string, argsJson: string
           repeat: repeat === "daily" || repeat === "weekly" || repeat === "monthly" ? repeat : "none",
           repeatWeekday: typeof args.repeatWeekday === "number" ? args.repeatWeekday : null,
           timeMinutes: typeof args.timeMinutes === "number" ? args.timeMinutes : null,
+        });
+        if (!result.ok) return { ok: false, summary: result.error, changed: false };
+        return { ok: true, summary: result.summary, changed: true };
+      }
+      case "file_feature": {
+        const title = str(args.title) ?? "";
+        if (!title) return { ok: false, summary: "A feature request needs a title.", changed: false };
+        const result = await createAssistantTask(userId, {
+          title,
+          horizon: "today",
+          bucketName: "Feature requests",
+          notes: str(args.detail) ?? null,
         });
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
         return { ok: true, summary: result.summary, changed: true };
@@ -253,7 +265,7 @@ export const LIVE_TOOLS = [
     minutes: { type: "integer" },
     bucketName: { type: "string" },
   }),
-  fn("create_task", "Create one task. A list, or 'I have to' / 'I need to', is an order: call this once per item and do not ask permission. Never for a hypothetical or a someday idea. Omit horizon to put it on today.", {
+  fn("create_task", "Create one task. A list, or 'I have to' / 'I need to', is an order: call this once per item and do not ask permission. Never for a change to the Taskr app itself (use file_feature). Never for a hypothetical or a someday idea. Omit horizon to put it on today.", {
     title: { type: "string" },
     horizon: { type: "string", enum: ["today", "tomorrow", "nextWeek", "later"] },
     bucketName: { type: "string" },
@@ -263,6 +275,10 @@ export const LIVE_TOOLS = [
     repeat: { type: "string", enum: ["none", "daily", "weekly", "monthly"] },
     repeatWeekday: { type: "integer" },
     timeMinutes: { type: "integer", description: "Minutes after local midnight. 3pm is 900. Omit when no clock time was named." },
+  }, ["title"]),
+  fn("file_feature", "File one change to the Taskr app. Use when they want the app itself to gain an ability, say 'feature request', or say 'the app should'. Do not also call create_task.", {
+    title: { type: "string" },
+    detail: { type: "string" },
   }, ["title"]),
   fn("update_task", "Change title, notes, bucket, estimate, importance, or waitingOn.", {
     taskId: { type: "string" },

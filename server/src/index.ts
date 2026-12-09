@@ -19,6 +19,7 @@ import { connectionsRouter } from "./routes/integrations/connections.js";
 import { oauthRouter } from "./routes/integrations/oauth.js";
 import { branding } from "./config/branding.js";
 import { startIntegrationWorker } from "./lib/integrations/worker.js";
+import { startFeatureWatcher } from "./lib/features/requests.js";
 
 const PgSessionStore = pgSession(session);
 
@@ -108,5 +109,6 @@ if (process.env.NODE_ENV !== "test") {
   app.listen(port, () => {
     console.log(`${branding.appName} server listening on http://localhost:${port}`);
     startIntegrationWorker();
+    startFeatureWatcher();
   });
 }

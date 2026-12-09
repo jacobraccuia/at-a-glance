@@ -4,6 +4,7 @@ import type { Task } from "@prisma/client";
 import { prisma } from "../../db/client.js";
 import { logTaskEvent } from "../taskEvents.js";
 import { ensureDefaultBucket } from "../defaultBucket.js";
+import { FEATURE_BUCKET_NAME, cursorConfigured, looksLikeFeatureRequest, noticeFeatureTask } from "../features/requests.js";
 import { listBucketLessons, matchLesson } from "../assistant/bucketLessons.js";
 import { generateOccurrenceDates } from "../recurrence.js";
 import {
@@ -279,6 +280,7 @@ export async function updateTaskFields(
   }
   const updated = await prisma.task.update({ where: { id: task.id }, data });
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "updated", payload: { via: "assistant", fields } });
+  if (fields.bucketName) noticeFeatureTask(userId, task.id);
   return {
     ok: true,
     summary: `Updated "${updated.title}"`,
@@ -335,14 +337,19 @@ export async function createAssistantTask(
   const buckets = await prisma.bucket.findMany({ where: { userId, archivedAt: null } });
   const lessons = await listBucketLessons(userId);
   let bucketId = home.id;
+  const feature = looksLikeFeatureRequest(title, input.notes) || input.bucketName?.toLowerCase() === FEATURE_BUCKET_NAME.toLowerCase();
   if (input.bucketName) {
     const match = buckets.find((b) => b.name.toLowerCase() === input.bucketName!.toLowerCase());
     if (match) bucketId = match.id;
-  }
-  const learned = matchLesson(title, lessons);
-  if (learned) {
-    const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
+  } else if (feature) {
+    const match = buckets.find((b) => b.name.toLowerCase() === FEATURE_BUCKET_NAME.toLowerCase());
     if (match) bucketId = match.id;
+  } else {
+    const learned = matchLesson(title, lessons);
+    if (learned) {
+      const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
+      if (match) bucketId = match.id;
+    }
   }
   const horizon = input.horizon ?? "today";
   const dated = horizon !== "later";
@@ -363,10 +370,15 @@ export async function createAssistantTask(
     await attachRepeat(task.id, todayISO, input.repeat, input.repeatWeekday ?? null);
   }
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "created", payload: { via: "live", horizon } });
-  const place = horizon === "later" ? "Later" : horizon;
+  noticeFeatureTask(userId, task.id);
+  const place = feature ? FEATURE_BUCKET_NAME : horizon === "later" ? "Later" : horizon;
   return {
     ok: true,
-    summary: `Added "${title}". It's in ${place}.`,
+    summary: feature
+      ? cursorConfigured()
+        ? `Added "${title}". It's in ${FEATURE_BUCKET_NAME}, and work is starting.`
+        : `Added "${title}". It's saved in ${FEATURE_BUCKET_NAME}.`
+      : `Added "${title}". It's in ${place}.`,
     taskId: task.id,
     taskTitle: title,
     httpBody: task,

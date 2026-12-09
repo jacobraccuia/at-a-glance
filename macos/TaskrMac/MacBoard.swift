@@ -705,6 +705,7 @@ struct MacTaskLine: View {
         overdue || schedule != nil || task.bucket != nil || task.importance == "high" || task.effort != nil || task.estimateMinutes != nil
             || whenLabel != nil
             || !(task.waitingOn ?? "").isEmpty || !(task.notes ?? "").isEmpty
+            || task.featureRequest != nil
             || (done && ISO.doneIn(from: task.createdAt, to: task.completedAt) != nil)
     }
 
@@ -726,6 +727,7 @@ struct MacTaskLine: View {
             if done, let span = ISO.doneIn(from: task.createdAt, to: task.completedAt) { pill(span) }
             if let bucket = task.bucket, !bucket.name.isEmpty { bucketPill(bucket) }
             if let notes = task.notes, !notes.isEmpty { pill("Has notes") }
+            if let mark = task.featureRequest { featurePill(mark) }
         }
         .font(.caption2)
     }
@@ -763,6 +765,16 @@ struct MacTaskLine: View {
             .background(palette.border.opacity(0.45))
             .clipShape(Capsule())
             .foregroundStyle(palette.muted)
+    }
+
+    @ViewBuilder
+    private func featurePill(_ mark: MacFeature) -> some View {
+        let label = mark.status == "ready" ? "Ready" : (mark.status == "queued" || mark.status == "running" ? "Building" : "Saved")
+        if mark.status == "ready", let raw = mark.prUrl, let url = URL(string: raw) {
+            Link(destination: url) { pill(label) }
+        } else {
+            pill(label)
+        }
     }
 
     private func bucketPill(_ bucket: MacBucket) -> some View {

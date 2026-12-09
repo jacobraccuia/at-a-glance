@@ -3,12 +3,10 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client.js";
 import { logTaskEvent } from "../lib/taskEvents.js";
+import { ensureWorkBucket } from "../lib/defaultBucket.js";
 import { requireIngestAuth } from "../middleware/requireIngestAuth.js";
 
 export const ingestRouter = Router();
-
-const WORK_BUCKET_NAME = "Work";
-const WORK_BUCKET_COLOR = "#3D6B8C";
 
 const itemSchema = z.object({
   externalId: z.string().regex(/^MT-\d{1,6}$/),
@@ -19,28 +17,6 @@ const itemSchema = z.object({
 const bodySchema = z.object({
   tasks: z.array(itemSchema).max(100),
 });
-
-async function ensureWorkBucket(userId: string) {
-  const open = await prisma.bucket.findMany({
-    where: { userId, archivedAt: null },
-    orderBy: { createdAt: "asc" },
-  });
-  const existing = open.find((bucket) => bucket.name.trim().toLowerCase() === "work");
-  if (existing) return existing;
-
-  const maxSort = await prisma.bucket.aggregate({
-    where: { userId },
-    _max: { sortOrder: true },
-  });
-  return prisma.bucket.create({
-    data: {
-      userId,
-      name: WORK_BUCKET_NAME,
-      color: WORK_BUCKET_COLOR,
-      sortOrder: (maxSort._max.sortOrder ?? -1) + 1,
-    },
-  });
-}
 
 function isUniqueConflict(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";

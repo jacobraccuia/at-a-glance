@@ -38,6 +38,7 @@ model User {
   taskSourceLinks TaskSourceLink[]
   candidates    Candidate[]
   publicationAudits PublicationAudit[]
+  featureRequests FeatureRequest[]
 }
 
 model AssistantConversation {
@@ -240,11 +241,32 @@ model Task {
   occurrences TaskOccurrence[]
   events      TaskEvent[]
   sourceLinks TaskSourceLink[]
+  featureRequest FeatureRequest?
 
   @@unique([userId, externalKey])
   @@index([userId, status])
   @@index([userId, bucketId])
   @@index([userId, attentionDate])
+}
+
+/// A change the person asked for in Taskr. A cloud agent may open a pull request for it.
+model FeatureRequest {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskId    String   @unique
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  /// stored | queued | running | ready | failed
+  status    String   @default("stored")
+  agentId   String?
+  runId     String?
+  prUrl     String?
+  detail    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([status])
 }
 
 /// Bearer credential for the meeting ingest. Only the hash is stored.

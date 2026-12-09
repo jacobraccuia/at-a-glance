@@ -41,8 +41,12 @@ second task. Krisp lives under Account → Integrations / Meetings: connect,
 save a read-only key once, then **Start drafting from Krisp**. Follow-ups
 land in review before any task is created. A pending row shows who it is
 for, who was in the meeting, and the meeting day. Add puts that follow-up
-on Today. See `docs/krisp.md`. Legacy
+in **Work** and **Later**, not on Today. See `docs/krisp.md`. Legacy
 ingest stays until cutover.
+
+**Feature requests** is a bucket. Say the change in Talk, or drop a task in
+that bucket. The row says Saved, Building, or Ready. Ready opens the pull
+request when a Cursor cloud agent is configured.
 
 ## Prerequisites
 

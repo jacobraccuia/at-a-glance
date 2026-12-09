@@ -24,6 +24,12 @@ import {
   type HorizonName,
 } from "../lib/horizons.js";
 import { archiveTask, completeTask, dropTask, reopenTask, setHorizon, snoozeTask } from "../lib/tasks/service.js";
+import { FEATURE_BUCKET_NAME, ensureFeatureBucket, looksLikeFeatureRequest, noticeFeatureTask } from "../lib/features/requests.js";
+
+const taskListInclude = {
+  bucket: true,
+  featureRequest: { select: { status: true, prUrl: true } },
+} as const;
 
 export const tasksRouter = Router();
 tasksRouter.use(requireAuth);
@@ -120,7 +126,9 @@ tasksRouter.post("/", async (req, res) => {
     recurrenceRuleId = rule.id;
   }
 
-  if (data.bucketId) {
+  if (!data.bucketId && looksLikeFeatureRequest(data.title, data.notes)) {
+    data.bucketId = (await ensureFeatureBucket(userId)).id;
+  } else if (data.bucketId) {
     const bucket = await prisma.bucket.findFirst({ where: { id: data.bucketId, userId } });
     if (!bucket) return res.status(400).json({ error: "bucketId does not belong to this user" });
   } else {
@@ -150,6 +158,7 @@ tasksRouter.post("/", async (req, res) => {
   });
 
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "created", payload: { title: task.title } });
+  noticeFeatureTask(userId, task.id);
 
   if (recurrenceRuleId) {
     await materializeOccurrences(task.id, recurrenceRuleId);
@@ -241,10 +250,15 @@ function buildQuickCaptureData(
     }
   }
 
-  const learned = matchLesson(data.title, lessons);
-  if (learned) {
-    const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
+  if (!intent?.bucketName && looksLikeFeatureRequest(data.title)) {
+    const match = buckets.find((b) => b.name.toLowerCase() === FEATURE_BUCKET_NAME.toLowerCase());
     if (match) data.bucketId = match.id;
+  } else {
+    const learned = matchLesson(data.title, lessons);
+    if (learned) {
+      const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
+      if (match) data.bucketId = match.id;
+    }
   }
   if (!data.bucketId && defaultBucketId) data.bucketId = defaultBucketId;
 
@@ -327,6 +341,7 @@ tasksRouter.post("/quick-capture", async (req, res) => {
       type: "created",
       payload: { via: "quick-capture", assisted: Boolean(intents[i]), batchSize: rawItems.length },
     });
+    noticeFeatureTask(userId, task.id);
     createdTasks.push(task);
   }
 
@@ -366,7 +381,7 @@ tasksRouter.get("/", async (req, res) => {
     const tasks = await prisma.task.findMany({
       where: baseWhere,
       orderBy: { archivedAt: "desc" },
-      include: { bucket: true },
+      include: taskListInclude,
     });
     return res.json(tasks);
   }
@@ -375,7 +390,7 @@ tasksRouter.get("/", async (req, res) => {
     const tasks = await prisma.task.findMany({
       where: { ...baseWhere, status: "captured" },
       orderBy: { createdAt: "desc" },
-      include: { bucket: true },
+      include: taskListInclude,
     });
     return res.json(tasks);
   }
@@ -391,7 +406,7 @@ tasksRouter.get("/", async (req, res) => {
         recurrenceRuleId: null,
         AND: [...bucketAnd, { OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }] }],
       },
-      include: { bucket: true },
+      include: taskListInclude,
     });
     const placed = openTasks
       .filter((task) => classifyTask(task, windows) === horizon)
@@ -416,7 +431,7 @@ tasksRouter.get("/", async (req, res) => {
               recurrenceRuleId: null,
               completedAt: { gte: windows.todayStart, lte: windows.todayEnd },
             },
-            include: { bucket: true },
+            include: taskListInclude,
             orderBy: { completedAt: "desc" },
           })
         : [];
@@ -548,13 +563,14 @@ tasksRouter.patch("/:id", async (req, res) => {
   }
 
   const updated = await prisma.task.update({ where: { id: task.id }, data });
+  if ("bucketId" in parsed.data) noticeFeatureTask(userId, task.id);
   if ("recurrence" in parsed.data) {
     await applyRecurrence(task.id, parsed.data.recurrence ?? null, task.recurrenceRuleId);
   }
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "updated", payload: parsed.data as Record<string, unknown> });
   const full = await prisma.task.findUnique({
     where: { id: task.id },
-    include: { bucket: true, recurrenceRule: true },
+    include: { ...taskListInclude, recurrenceRule: true },
   });
   res.json(full ?? updated);
 });
