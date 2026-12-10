@@ -162,3 +162,58 @@ function composePublishedTitle(draft: CandidateDraft): string | null {
   }
   return action;
 }
+
+export function cleanPersonName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.replace(/\{\{|\}\}/g, " ").replace(/\s+/g, " ").trim();
+  if (!trimmed) return null;
+  if (/^speaker\s*\d+$/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+function nameTokens(value: string): string[] {
+  return value.toLowerCase().split(" ").filter((part) => part.length >= 3);
+}
+
+export function personMatches(name: string, identity: string): boolean {
+  const left = nameTokens(name);
+  const right = nameTokens(identity);
+  if (left.length === 0 || right.length === 0) return false;
+  const short = left.length <= right.length ? left : right;
+  const long = left.length <= right.length ? right : left;
+  return short.every((part) => long.includes(part));
+}
+
+function addressedTo(title: string, names: string[]): boolean {
+  const text = title.toLowerCase();
+  for (const name of names) {
+    const first = nameTokens(name)[0];
+    if (!first) continue;
+    const pattern = new RegExp(
+      `\\b(discuss|talk|meet|email|call|ask|tell|message|ping|text|schedule|follow up)( with| to)?\\s+${first}\\b`,
+      "i"
+    );
+    if (pattern.test(text)) return true;
+  }
+  return false;
+}
+
+/** True only when Krisp named this person as the one who has to do the action. */
+export function isUsersAction(
+  input: {
+    title: string;
+    ownerName?: string | null;
+    personalOwner?: string | null;
+    group?: string | null;
+  },
+  identityNames: string[]
+): boolean {
+  if (/\{\{/.test(input.title)) return false;
+  if (input.group && input.group !== "my_actions") return false;
+  const names = identityNames.map(cleanPersonName).filter((name): name is string => Boolean(name));
+  if (names.length === 0) return false;
+  if (addressedTo(input.title, names)) return false;
+  const owner = cleanPersonName(input.personalOwner) || cleanPersonName(input.ownerName);
+  if (!owner) return false;
+  return names.some((name) => personMatches(owner, name));
+}

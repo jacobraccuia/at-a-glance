@@ -13,6 +13,8 @@ import { usableSecret } from "../../lib/integrations/mail/token.js";
 import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
 import { scanHistory } from "../../lib/integrations/discover.js";
 import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
+import { isUsersAction } from "../../lib/integrations/policy.js";
+import { identityNamesFor } from "../../lib/integrations/identity.js";
 import { KRISP_KEEP_FROM } from "../../lib/timezone.js";
 
 export const connectionsRouter = Router();
@@ -252,8 +254,21 @@ connectionsRouter.get("/candidates", async (req, res) => {
     take: 100,
     include: { source: { include: { connection: { select: { provider: true } } } } },
   });
+  const names = await identityNamesFor(userId);
+  const visible = rows.filter((row) => {
+    if (row.reviewState !== "pending" || row.status !== "open") return true;
+    return isUsersAction(
+      {
+        title: row.publishedTitle ?? row.title,
+        ownerName: row.ownerName,
+        personalOwner: row.personalOwner,
+        group: row.group,
+      },
+      names
+    );
+  });
   const out = [];
-  for (const row of rows) {
+  for (const row of visible) {
     const evidenceAllowed = await canReadEvidence(userId, row.sourceId);
     out.push({
       id: row.id,
@@ -333,6 +348,21 @@ connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
       data: { publicationOutcome: "keep_restricted", reviewState: "kept_restricted", version: { increment: 1 } },
     });
     return res.json({ ok: true });
+  }
+
+  const names = await identityNamesFor(userId);
+  if (
+    !isUsersAction(
+      {
+        title: candidate.title,
+        ownerName: candidate.ownerName,
+        personalOwner: candidate.personalOwner,
+        group: candidate.group,
+      },
+      names
+    )
+  ) {
+    return res.status(409).json({ error: "That follow-up is for someone else." });
   }
 
   const preview = {

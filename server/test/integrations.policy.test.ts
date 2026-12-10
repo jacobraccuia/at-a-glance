@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { decidePublication } from "../src/lib/integrations/policy.js";
+import { decidePublication, isUsersAction } from "../src/lib/integrations/policy.js";
 import { quoteInSource } from "../src/lib/integrations/extraction.js";
 import { parseKrispWebhook } from "../src/lib/integrations/krisp/webhook.js";
 import sample from "./fixtures/krisp-webhook-sample.json";
@@ -57,6 +57,40 @@ describe("publication policy", () => {
       { ...basePolicy, publicationMode: "automatic", automaticPublish: true }
     );
     expect(preview.outcome).toBe("keep_restricted");
+  });
+
+  it("keeps only an action Krisp named as the user's", () => {
+    const names = ["Jacob Raccuia"];
+    expect(
+      isUsersAction(
+        { title: "Pay Yanila in Banco Popular", ownerName: "Jacob Raccuia", group: "my_actions" },
+        names
+      )
+    ).toBe(true);
+    expect(
+      isUsersAction(
+        { title: "Discuss with Jacob Raccuia the Slack disconnection", ownerName: "Jacob Raccuia", group: "my_actions" },
+        names
+      )
+    ).toBe(false);
+    expect(
+      isUsersAction(
+        { title: "Create app for Stripe", ownerName: "Alex", group: "my_actions" },
+        names
+      )
+    ).toBe(false);
+    expect(
+      isUsersAction(
+        { title: "Send the deck", ownerName: "Jacob", group: "waiting" },
+        names
+      )
+    ).toBe(false);
+    expect(
+      isUsersAction(
+        { title: "Add a question to {{Speaker}}", ownerName: "Jacob Raccuia", group: "my_actions" },
+        names
+      )
+    ).toBe(false);
   });
 
   it("requires evidence quotes to appear in the source", () => {

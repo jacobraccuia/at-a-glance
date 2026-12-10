@@ -3,7 +3,8 @@ import { adapterFor } from "./adapters.js";
 import { usableSecret } from "./mail/token.js";
 import { KrispApiError } from "./krisp/client.js";
 import { estimateExtractionUsd, extractCandidates, quoteInSource } from "./extraction.js";
-import { decidePublication, resolvePolicy, parseExclusionRules } from "./policy.js";
+import { decidePublication, resolvePolicy, parseExclusionRules, isUsersAction } from "./policy.js";
+import { identityNamesFor } from "./identity.js";
 import { createNotice, publishCandidateToTask } from "./publish.js";
 import { backoffMs, claimNextJob, finishJob, scheduleRetry } from "./queue.js";
 import { isExcludedByContent, isExcludedByMetadata } from "./scope.js";
@@ -205,10 +206,7 @@ async function processJob(job: Claimed) {
     }
 
     const prefs = await prisma.userPreferences.findUnique({ where: { userId: connection.userId } });
-    const maps = await prisma.identityMapping.findMany({ where: { userId: connection.userId, verified: true } });
-    const identityNames = [
-      ...maps.flatMap((m) => [m.displayName, ...m.aliases]),
-    ];
+    const identityNames = await identityNamesFor(connection.userId);
 
     const extracted = await extractCandidates({
       transcriptText: content.transcriptText,
@@ -277,6 +275,7 @@ async function processJob(job: Claimed) {
         speakerLabel: raw.speakerLabel,
         containsRestrictedHint: Boolean(raw.containsRestrictedHint),
       };
+      if (!isUsersAction(draft, identityNames)) continue;
       if (await taskAlreadyTracked(connection.userId, raw.title)) continue;
       const preview = decidePublication(draft, policy);
       const candidate = await upsertCandidateFromDraft({

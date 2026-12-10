@@ -51,6 +51,7 @@ export async function extractCandidates(input: {
               "Extract concrete follow-through candidates from this meeting, email, or message.",
               "Return JSON only matching the schema.",
               "A personal action requires evidence the listed identity accepted or was assigned a concrete next step.",
+              "Return a candidate only when that person has to do it. Omit everyone else's tasks. Omit an action whose point is to talk to, email, or meet with one of the listed identities.",
               "Presence, proposing, agreeing, or shared we language is not ownership.",
               "Keep useful person and organization names when they appear in the source.",
               "Set containsRestrictedHint true when the useful title would expose confidential deal, pricing, or strategy detail.",
