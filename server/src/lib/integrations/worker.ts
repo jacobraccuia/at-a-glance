@@ -8,7 +8,7 @@ import { createNotice, publishCandidateToTask } from "./publish.js";
 import { backoffMs, claimNextJob, finishJob, scheduleRetry } from "./queue.js";
 import { isExcludedByContent, isExcludedByMetadata } from "./scope.js";
 import { taskAlreadyTracked, upsertCandidateFromDraft } from "./reconcile.js";
-import { onOrAfterDay } from "../timezone.js";
+import { duringWorkHours, onOrAfterDay } from "../timezone.js";
 import { scanHistory } from "./discover.js";
 
 let timer: NodeJS.Timeout | null = null;
@@ -44,6 +44,7 @@ async function pollKrisp() {
   if (polling) return;
   polling = true;
   try {
+    if (!duringWorkHours("America/Los_Angeles")) return;
     const connections = await prisma.integrationConnection.findMany({
       where: {
         provider: "krisp",

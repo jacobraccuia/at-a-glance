@@ -16,6 +16,13 @@ export function onOrAfterDay(date: Date, timeZone: string, day = KRISP_KEEP_FROM
   return getCurrentDateInTimeZone(zone, date) >= day;
 }
 
+/** 8:00am through 5:59pm in the given zone. Krisp stays quiet outside that. */
+export function duringWorkHours(timeZone: string, now = new Date()): boolean {
+  const zone = validTimeZone(timeZone) ? timeZone : "America/Los_Angeles";
+  const hour = localPartsInTimeZone(now, zone).hour;
+  return hour >= 8 && hour < 18;
+}
+
 /** True when tz is an IANA zone the runtime can use. A bad value must not replace the saved zone. */
 export function validTimeZone(tz: string): boolean {
   if (!tz || tz.length > 100) return false;
