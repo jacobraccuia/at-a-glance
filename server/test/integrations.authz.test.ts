@@ -75,6 +75,7 @@ describe("integration authorization", () => {
     expect(listA.status).toBe(200);
     const mine = listA.body.find((row: { id: string }) => row.id === candidate.id);
     expect(mine.publishedPreview.title).toBe("Contact Blackstone");
+    expect(mine.mine).toBe(true);
     expect(mine.evidence).toEqual({ quote: "SECRET_QUOTE_SHOULD_NOT_LEAK" });
 
     const listB = await agentB.get("/api/integrations/candidates");
