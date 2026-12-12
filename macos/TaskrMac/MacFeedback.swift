@@ -4,6 +4,7 @@ struct MacFeedbackItem: Codable, Identifiable {
     var id: String
     var text: String
     var status: String
+    var label: String?
     var prUrl: String?
     var detail: String?
 }
@@ -54,6 +55,9 @@ struct MacFeedback: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.text)
                                     .foregroundStyle(palette.ink)
+                                Text(item.label ?? item.status)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(statusColor(item))
                                 if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
                                     Text(detail).font(.caption)
                                         .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
@@ -61,8 +65,17 @@ struct MacFeedback: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             rowAction(item)
+                            Button { Task { await remove(item) } } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(palette.muted)
+                            .help("Delete")
                         }
                         .padding(.vertical, 6)
+                        .contextMenu {
+                            Button("Delete", role: .destructive) { Task { await remove(item) } }
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -75,14 +88,12 @@ struct MacFeedback: View {
     @ViewBuilder
     private func rowAction(_ item: MacFeedbackItem) -> some View {
         switch item.status {
-        case "ready":
+        case "ready", "merged", "closed":
             if let raw = item.prUrl, let url = URL(string: raw) {
                 Link("Open", destination: url)
-            } else {
-                Text("Done").font(.caption).foregroundStyle(palette.muted)
             }
         case "queued", "running":
-            Text("Working").font(.caption).foregroundStyle(palette.muted)
+            ProgressView().controlSize(.small)
         case "failed":
             Button("Again") { Task { await start(item) } }
                 .buttonStyle(.plain)
@@ -91,6 +102,25 @@ struct MacFeedback: View {
             Button("Build") { Task { await start(item) } }
                 .buttonStyle(.plain)
                 .foregroundStyle(palette.accent)
+        }
+    }
+
+    private func statusColor(_ item: MacFeedbackItem) -> Color {
+        switch item.status {
+        case "failed": return palette.danger
+        case "ready": return palette.accent
+        default: return palette.muted
+        }
+    }
+
+    private func remove(_ item: MacFeedbackItem) async {
+        let before = items
+        items.removeAll { $0.id == item.id }
+        do {
+            try await model.api.delete("feedback/\(item.id)")
+        } catch {
+            items = before
+            self.error = "Couldn't delete that. \(error.localizedDescription)"
         }
     }
 

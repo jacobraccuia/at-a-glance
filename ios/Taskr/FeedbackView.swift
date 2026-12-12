@@ -4,6 +4,7 @@ struct FeedbackItem: Codable, Identifiable {
     var id: String
     var text: String
     var status: String
+    var label: String?
     var prUrl: String?
     var detail: String?
 }
@@ -36,6 +37,9 @@ struct FeedbackView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.text)
+                            Text(item.label ?? item.status)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(statusColor(item))
                             if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
                                 Text(detail).font(.footnote)
                                     .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
@@ -45,6 +49,16 @@ struct FeedbackView: View {
                         rowAction(item)
                     }
                     .padding(.vertical, 2)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { Task { await remove(item) } } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) { Task { await remove(item) } } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
                 }
             }
         }
@@ -57,20 +71,37 @@ struct FeedbackView: View {
     @ViewBuilder
     private func rowAction(_ item: FeedbackItem) -> some View {
         switch item.status {
-        case "ready":
+        case "ready", "merged", "closed":
             if let raw = item.prUrl, let url = URL(string: raw) {
                 Link("Open", destination: url)
-            } else {
-                Text("Done").foregroundStyle(palette.muted)
             }
         case "queued", "running":
-            Text("Working").foregroundStyle(palette.muted)
+            ProgressView()
         case "failed":
             Button("Again") { Task { await start(item) } }
                 .buttonStyle(.borderless)
         default:
             Button("Build") { Task { await start(item) } }
                 .buttonStyle(.borderless)
+        }
+    }
+
+    private func statusColor(_ item: FeedbackItem) -> Color {
+        switch item.status {
+        case "failed": return palette.danger
+        case "ready": return palette.accent
+        default: return palette.muted
+        }
+    }
+
+    private func remove(_ item: FeedbackItem) async {
+        let before = items
+        items.removeAll { $0.id == item.id }
+        do {
+            try await model.api.delete("feedback/\(item.id)")
+        } catch {
+            items = before
+            self.error = "Couldn't delete that. \(error.localizedDescription)"
         }
     }
 

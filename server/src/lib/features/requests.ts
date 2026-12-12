@@ -109,6 +109,21 @@ async function claim(id: string): Promise<boolean> {
   return count === 1;
 }
 
+export async function deleteFeedback(userId: string, id: string): Promise<boolean> {
+  const { count } = await prisma.featureRequest.deleteMany({ where: { id, userId } });
+  return count === 1;
+}
+
+const LABELS: Record<string, string> = {
+  stored: "Saved",
+  queued: "Starting",
+  running: "Building",
+  ready: "Pull request ready to test",
+  merged: "Merged",
+  closed: "Pull request closed",
+  failed: "Failed",
+};
+
 function present(row: {
   id: string;
   title: string;
@@ -122,6 +137,7 @@ function present(row: {
     id: row.id,
     text: row.title || row.task?.title || "Feature request",
     status: row.status,
+    label: LABELS[row.status] ?? row.status,
     prUrl: row.prUrl,
     detail: row.status === "failed" || row.status === "stored" ? row.detail ?? null : null,
     createdAt: row.createdAt,
@@ -258,6 +274,36 @@ export async function refreshFeatureRequests() {
       console.error("feature refresh failed", row.id, error instanceof Error ? error.message : error);
     });
   }
+  // Follow open pull requests until they are merged or closed.
+  const open = await prisma.featureRequest.findMany({
+    where: { status: "ready", prUrl: { startsWith: `https://github.com/${REPO}/pull/` } },
+    take: 10,
+    orderBy: { updatedAt: "asc" },
+  });
+  for (const row of open) {
+    await followPull(row.id, row.prUrl!).catch((error) => {
+      console.error("feature pr check failed", row.id, error instanceof Error ? error.message : error);
+    });
+  }
+}
+
+async function followPull(id: string, prUrl: string) {
+  const number = prUrl.split("/pull/")[1]?.split(/[/?#]/)[0];
+  if (!number || !/^\d+$/.test(number)) return;
+  const res = await gh(`/repos/${REPO}/pulls/${number}`);
+  if (!res.ok) return;
+  const pull = await res.json() as { state?: string; merged_at?: string | null };
+  let status = "ready";
+  let detail = "A pull request is ready.";
+  if (pull.merged_at) {
+    status = "merged";
+    detail = "Merged into main.";
+  } else if (pull.state === "closed") {
+    status = "closed";
+    detail = "The pull request was closed without merging.";
+  }
+  // Always write so updatedAt moves this row to the back of the line.
+  await prisma.featureRequest.update({ where: { id }, data: { status, detail } });
 }
 
 async function refreshOne(row: { id: string; agentId: string | null; runId: string | null; updatedAt: Date }) {
