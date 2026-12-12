@@ -5,6 +5,7 @@ struct FeedbackItem: Codable, Identifiable {
     var text: String
     var status: String
     var prUrl: String?
+    var detail: String?
 }
 
 struct FeedbackView: View {
@@ -33,8 +34,13 @@ struct FeedbackView: View {
                 }
                 ForEach(items) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(item.text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.text)
+                            if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
+                                Text(detail).font(.footnote).foregroundStyle(palette.danger)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         rowAction(item)
                     }
                     .padding(.vertical, 2)
@@ -90,7 +96,7 @@ struct FeedbackView: View {
             error = nil
             items.insert(saved, at: 0)
         } catch {
-            self.error = "Couldn't add that."
+            self.error = "Couldn't add that. \(error.localizedDescription)"
         }
     }
 
@@ -98,8 +104,11 @@ struct FeedbackView: View {
         if let index = items.firstIndex(where: { $0.id == item.id }) {
             items[index].status = "queued"
         }
-        guard let updated: FeedbackItem = try? await model.api.post("feedback/\(item.id)/start") else {
-            error = "Couldn't build that."
+        let updated: FeedbackItem
+        do {
+            updated = try await model.api.post("feedback/\(item.id)/start")
+        } catch {
+            self.error = "Couldn't build that. \(error.localizedDescription)"
             await load()
             return
         }

@@ -5,6 +5,7 @@ struct MacFeedbackItem: Codable, Identifiable {
     var text: String
     var status: String
     var prUrl: String?
+    var detail: String?
 }
 
 struct MacFeedback: View {
@@ -49,9 +50,14 @@ struct MacFeedback: View {
                     }
                     ForEach(items) { item in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(item.text)
-                                .foregroundStyle(palette.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.text)
+                                    .foregroundStyle(palette.ink)
+                                if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
+                                    Text(detail).font(.caption).foregroundStyle(palette.danger)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             rowAction(item)
                         }
                         .padding(.vertical, 6)
@@ -111,7 +117,7 @@ struct MacFeedback: View {
             error = nil
             items.insert(saved, at: 0)
         } catch {
-            self.error = "Couldn't add that."
+            self.error = "Couldn't add that. \(error.localizedDescription)"
         }
     }
 
@@ -119,8 +125,11 @@ struct MacFeedback: View {
         if let index = items.firstIndex(where: { $0.id == item.id }) {
             items[index].status = "queued"
         }
-        guard let updated: MacFeedbackItem = try? await model.api.post("feedback/\(item.id)/start") else {
-            error = "Couldn't build that."
+        let updated: MacFeedbackItem
+        do {
+            updated = try await model.api.post("feedback/\(item.id)/start")
+        } catch {
+            self.error = "Couldn't build that. \(error.localizedDescription)"
             await load()
             return
         }
