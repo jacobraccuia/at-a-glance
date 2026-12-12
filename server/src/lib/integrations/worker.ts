@@ -117,9 +117,9 @@ async function processJob(job: Claimed) {
 
   const prefsForDay = await prisma.userPreferences.findUnique({ where: { userId: connection.userId } });
   const zone = prefsForDay?.timezone ?? "America/Los_Angeles";
-  if (!job.source.startedAt || !onOrAfterDay(job.source.startedAt, zone)) {
-    await excludeSource(job.sourceId, "before_dec_1");
-    await finishJob(job.id, "excluded", { errorCategory: "excluded", errorMessage: "Meeting is before December 1" });
+  // Webhook meetings arrive without a start time. Those are checked once Krisp's metadata is read.
+  if (job.source.startedAt && !onOrAfterDay(job.source.startedAt, zone)) {
+    await excludeBeforeDec1(job.id, job.sourceId);
     return;
   }
 
@@ -160,6 +160,15 @@ async function processJob(job: Claimed) {
       });
       await scheduleRetry(job.id, "waiting_for_content", "Meeting still processing", backoffMs(job.attempts, "waiting_for_content"), "waiting_for_content");
       return;
+    }
+
+    if (!job.source.startedAt) {
+      const started = meta.startedAt ? new Date(meta.startedAt) : null;
+      if (!started || Number.isNaN(started.getTime()) || !onOrAfterDay(started, zone)) {
+        await excludeBeforeDec1(job.id, job.sourceId);
+        return;
+      }
+      await prisma.sourceRecord.update({ where: { id: job.sourceId }, data: { startedAt: started } });
     }
 
     if (meta.ownership && meta.ownership !== "owned" && !policy.allowSharedMeetings) {
@@ -413,6 +422,11 @@ async function warnReadFailed(connection: { id: string; userId: string }) {
     body: "Taskr stopped retrying so it would not keep failing in the background.",
     dedupeKey: `read:${connection.id}`,
   });
+}
+
+async function excludeBeforeDec1(jobId: string, sourceId: string) {
+  await excludeSource(sourceId, "before_dec_1");
+  await finishJob(jobId, "excluded", { errorCategory: "excluded", errorMessage: "Meeting is before December 1" });
 }
 
 async function excludeSource(sourceId: string, reason: string) {

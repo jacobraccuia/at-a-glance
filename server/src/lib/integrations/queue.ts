@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../../db/client.js";
 import type { ProcessingState } from "@prisma/client";
 
-export const PIPELINE_VERSION = "integrations-v1";
+// v2: owner filter no longer drops items with no owner named. Recent v1 results are redone once.
+export const PIPELINE_VERSION = "integrations-v2";
 export const PROMPT_VERSION = "extract-v1";
 const LEASE_MS = 5 * 60 * 1000;
 
