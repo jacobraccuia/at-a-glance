@@ -387,6 +387,7 @@ private struct RowSwipeCatcher: UIViewRepresentable {
         }
 
         func detach() {
+            releaseList()
             pan.view?.removeGestureRecognizer(pan)
             tap.view?.removeGestureRecognizer(tap)
         }
@@ -401,18 +402,50 @@ private struct RowSwipeCatcher: UIViewRepresentable {
             other.view is UIScrollView
         }
 
+        /// The list this row sits in. Held still while the row swipes, so the page can't slide sideways with it.
+        private weak var heldList: UIScrollView?
+        private var heldOffset: CGPoint = .zero
+
         @objc private func panned(_ pan: UIPanGestureRecognizer) {
             let dx = pan.translation(in: pan.view?.window).x
             switch pan.state {
-            case .began, .changed:
+            case .began:
+                holdList()
+                onMove(dx)
+            case .changed:
+                pinList()
                 onMove(dx)
             case .ended:
+                releaseList()
                 onFinish(dx, true)
             case .cancelled, .failed:
+                releaseList()
                 onFinish(0, false)
             default:
                 break
             }
+        }
+
+        private func holdList() {
+            var view = pan.view?.superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            guard let list = view as? UIScrollView else { return }
+            heldList = list
+            // Put the page back where it was before the finger moved, in case it already drifted.
+            heldOffset = CGPoint(x: -list.adjustedContentInset.left, y: list.contentOffset.y)
+            list.alwaysBounceHorizontal = false
+            list.isScrollEnabled = false
+            list.setContentOffset(heldOffset, animated: false)
+        }
+
+        private func pinList() {
+            guard let list = heldList, list.contentOffset != heldOffset else { return }
+            list.setContentOffset(heldOffset, animated: false)
+        }
+
+        private func releaseList() {
+            heldList?.isScrollEnabled = true
+            heldList = nil
         }
 
         @objc private func tapped() { onTap() }

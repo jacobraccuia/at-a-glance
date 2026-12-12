@@ -343,9 +343,12 @@ struct TaskBoardView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 200)
+            // A sideways swipe is for one row. The page itself only scrolls up and down.
+            .containerRelativeFrame(.horizontal)
             .animation(.easeOut(duration: 0.35), value: model.landedLine)
             .animation(nil, value: view)
         }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .onAppear { hydrate() }
         .task(id: loadKey) { await reload() }
         .onChange(of: scenePhase) { _, phase in
