@@ -65,12 +65,11 @@ struct TaskRowView: View {
     }
 
     var body: some View {
-        ZStack {
-            swipeBackdrop
-            rowBody
-                .offset(x: dragX)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        // The backdrop sits behind the row and takes the row's size, so it can't make the row taller.
+        rowBody
+            .offset(x: dragX)
+            .background { swipeBackdrop }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
         .modifier(CollapseIfFading(fading: fading))
         .animation(dragX == 0 ? .easeOut(duration: 0.2) : nil, value: dragX)
     }
@@ -215,8 +214,9 @@ struct TaskRowView: View {
         return "Due \(DayStamp.shortDay(deadline, time: time))"
     }
 
+    /// Pills wrap onto a second line instead of running off the side of the screen.
     private var meta: some View {
-        HStack(spacing: 6) {
+        PillWrap(spacing: 6, lineSpacing: 4) {
             if task.importance == .high { pill("Important") }
                 if let effort = task.effort { pill("\(effort.label) effort") }
                 if isOverdue { latePill("Overdue") }
@@ -797,4 +797,47 @@ struct RepeatWrite: Encodable {
     }
 
     private enum CodingKeys: String, CodingKey { case recurrence }
+}
+
+/// Lays pills out left to right and starts a new line when the next one won't fit.
+private struct PillWrap: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                y += lineHeight + lineSpacing
+                x = 0
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+            widest = max(widest, min(x - spacing, width))
+        }
+        return CGSize(width: widest, height: subviews.isEmpty ? 0 : y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                y += lineHeight + lineSpacing
+                x = bounds.minX
+                lineHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
 }
