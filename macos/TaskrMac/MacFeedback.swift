@@ -15,6 +15,7 @@ struct MacFeedback: View {
     @State private var items: [MacFeedbackItem] = []
     @State private var draft = ""
     @State private var sending = false
+    @State private var loaded = false
     @State private var error: String?
 
     var body: some View {
@@ -46,7 +47,7 @@ struct MacFeedback: View {
                         Text(error).font(.caption).foregroundStyle(palette.danger)
                     }
                     if items.isEmpty {
-                        Text("Nothing yet.").foregroundStyle(palette.muted)
+                        Text(loaded ? "Nothing yet." : "Loading…").foregroundStyle(palette.muted)
                     }
                     ForEach(items) { item in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -54,7 +55,8 @@ struct MacFeedback: View {
                                 Text(item.text)
                                     .foregroundStyle(palette.ink)
                                 if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
-                                    Text(detail).font(.caption).foregroundStyle(palette.danger)
+                                    Text(detail).font(.caption)
+                                        .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -102,7 +104,13 @@ struct MacFeedback: View {
     }
 
     private func load() async {
-        items = (try? await model.api.get("feedback")) ?? items
+        do {
+            items = try await model.api.get("feedback")
+            if error?.hasPrefix("Couldn't load") == true { error = nil }
+        } catch {
+            if !(error is CancellationError) { self.error = "Couldn't load feedback. \(error.localizedDescription)" }
+        }
+        loaded = true
     }
 
     private func save() async {
