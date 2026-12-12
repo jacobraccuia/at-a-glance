@@ -93,6 +93,16 @@ describe("publication policy", () => {
     ).toBe(false);
   });
 
+  it("keeps my actions when no owner is named, and drops ones named for someone else", () => {
+    const names = ["Jacob Raccuia"];
+    expect(isUsersAction({ title: "Send the Q1 deck to Blackstone", group: "my_actions" }, names)).toBe(true);
+    expect(isUsersAction({ title: "Send the Q1 deck", ownerName: "Me", group: "my_actions" }, names)).toBe(true);
+    expect(isUsersAction({ title: "Send the Q1 deck", personalOwner: "Jacob", ownerName: "Speaker 2", group: "my_actions" }, names)).toBe(true);
+    expect(isUsersAction({ title: "Send the Q1 deck", personalOwner: "Alex Kim", group: "my_actions" }, names)).toBe(false);
+    expect(isUsersAction({ title: "Send the Q1 deck", group: "waiting" }, names)).toBe(false);
+    expect(isUsersAction({ title: "Send the Q1 deck", group: "my_actions" }, [])).toBe(true);
+  });
+
   it("requires evidence quotes to appear in the source", () => {
     expect(quoteInSource("I will contact Blackstone tomorrow.", "Hello. I will contact Blackstone tomorrow.")).toBe(true);
     expect(quoteInSource("secret deal terms", "Hello. I will contact Blackstone tomorrow.")).toBe(false);

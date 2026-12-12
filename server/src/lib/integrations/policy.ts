@@ -198,7 +198,13 @@ function addressedTo(title: string, names: string[]): boolean {
   return false;
 }
 
-/** True only when Krisp named this person as the one who has to do the action. */
+const UNNAMED_OWNER = /^(me|i|myself|you|user|the user|owner|unknown|n\/a|none)$/i;
+
+/**
+ * False when the item is clearly someone else's: not in my actions, aimed at you,
+ * or owned by a named person who is not you. An item in my actions with no owner
+ * named stays, because the model was already told to return only your actions.
+ */
 export function isUsersAction(
   input: {
     title: string;
@@ -211,9 +217,10 @@ export function isUsersAction(
   if (/\{\{/.test(input.title)) return false;
   if (input.group && input.group !== "my_actions") return false;
   const names = identityNames.map(cleanPersonName).filter((name): name is string => Boolean(name));
-  if (names.length === 0) return false;
-  if (addressedTo(input.title, names)) return false;
-  const owner = cleanPersonName(input.personalOwner) || cleanPersonName(input.ownerName);
-  if (!owner) return false;
-  return names.some((name) => personMatches(owner, name));
+  if (names.length > 0 && addressedTo(input.title, names)) return false;
+  const owners = [cleanPersonName(input.personalOwner), cleanPersonName(input.ownerName)].filter(
+    (owner): owner is string => Boolean(owner) && !UNNAMED_OWNER.test(owner!)
+  );
+  if (owners.length === 0 || names.length === 0) return true;
+  return owners.some((owner) => names.some((name) => personMatches(owner, name)));
 }

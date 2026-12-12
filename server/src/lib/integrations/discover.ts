@@ -1,6 +1,9 @@
 import { prisma } from "../../db/client.js";
 import { adapterFor } from "./adapters.js";
-import { enqueueSourceJob } from "./queue.js";
+import { enqueueSourceJob, PIPELINE_VERSION } from "./queue.js";
+
+/** Meetings this recent are redone once when the pipeline version changes. */
+const REDO_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 import { onOrAfterDay } from "../timezone.js";
 
 export async function scanHistory(
@@ -24,7 +27,10 @@ export async function scanHistory(
       if (!item.providerObjectId) continue;
       if (item.ownership && item.ownership !== "owned" && !allowShared) continue;
       const started = item.startedAt ? new Date(item.startedAt) : null;
-      const kept = Boolean(started && onOrAfterDay(started, timeZone));
+      // No start time yet means Krisp is still working on it. Skip it until a later scan,
+      // rather than filing it as "before December 1" for good.
+      if (!started || Number.isNaN(started.getTime())) continue;
+      const kept = onOrAfterDay(started, timeZone);
       const source = await prisma.sourceRecord.upsert({
         where: {
           connectionId_providerObjectId: {
@@ -51,11 +57,28 @@ export async function scanHistory(
         }
         continue;
       }
-      if (source.processingState === "processed" || source.processingState === "excluded") continue;
+      if (source.processingState === "excluded" && source.exclusionState === "before_dec_1") {
+        // An earlier scan saw it without a start time. It is in range now.
+        await prisma.sourceRecord.update({
+          where: { id: source.id },
+          data: { processingState: "queued", exclusionState: null, eligibleTitle: item.title ?? null, startedAt: started },
+        });
+        await enqueueSourceJob({ connectionId, sourceId: source.id });
+        continue;
+      }
+      if (source.processingState === "excluded") continue;
       const job = await prisma.processingJob.findFirst({
         where: { sourceId: source.id },
-        select: { id: true },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, pipelineVersion: true },
       });
+      if (source.processingState === "processed") {
+        const recent = Date.now() - started.getTime() < REDO_WINDOW_MS;
+        if (recent && job && job.pipelineVersion !== PIPELINE_VERSION) {
+          await enqueueSourceJob({ connectionId, sourceId: source.id });
+        }
+        continue;
+      }
       if (!job) await enqueueSourceJob({ connectionId, sourceId: source.id });
     }
     if (!result.nextCursor) break;
