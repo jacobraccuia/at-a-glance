@@ -30,7 +30,7 @@ Moving a task into a bucket teaches the next similar capture.
 Guest login for phone testing.
 The same screens are a native iPhone app in `ios/` (SwiftUI). It talks
 to the live API. Siri: Ask Puck, Talk to Puck, and Tell Puck start the call.
-Add to Tasker adds a task. Account can bias Puck toward tasks, both, or chat (default both).
+Add to Taskr adds a task. Account can bias Puck toward tasks, both, or chat (default both).
 See `docs/implementation-plan.md`.
 
 **Live:** https://server-production-1374.up.railway.app
