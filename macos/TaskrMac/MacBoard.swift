@@ -396,6 +396,13 @@ struct MacBoard: View {
             guard !task.id.hasPrefix("local-") else { return }
             detail = task
         }
+        .modifier(MacRowSwipe(
+            place: place,
+            enabled: task.status != "completed" && !task.id.hasPrefix("local-"),
+            onMove: { horizon, label in Task { await model.move(task, horizon: horizon, label: label) } },
+            onArchive: { Task { await model.archive(task) } },
+            onDelete: { Task { await model.drop(task) } }
+        ))
         .contextMenu {
             if task.status != "completed" {
                 Button("Today") { Task { await model.move(task, horizon: "today", label: "Today") } }
