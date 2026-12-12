@@ -831,8 +831,9 @@ struct TaskDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     card {
-                        TextField("Title", text: $title)
+                        TextField("Title", text: $title, axis: .vertical)
                             .font(.title2.weight(.semibold))
+                            .lineLimit(1...10)
                         TextField("Notes", text: $notes, axis: .vertical)
                             .font(.subheadline)
                             .foregroundStyle(notes.isEmpty ? palette.muted : palette.ink)
