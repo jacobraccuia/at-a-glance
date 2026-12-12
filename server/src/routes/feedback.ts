@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../middleware/requireAuth.js";
-import { listFeedback, saveFeedback, startFeedback } from "../lib/features/requests.js";
+import { deleteFeedback, listFeedback, saveFeedback, startFeedback } from "../lib/features/requests.js";
 
 export const feedbackRouter = Router();
 feedbackRouter.use(requireAuth);
@@ -26,4 +26,11 @@ feedbackRouter.post("/:id/start", async (req, res) => {
   const started = await startFeedback(req.session.userId!, req.params.id);
   if (!started) return res.status(404).json({ error: "Not found" });
   res.json(started);
+});
+
+feedbackRouter.delete("/:id", async (req, res) => {
+  const result = await deleteFeedback(req.session.userId!, req.params.id);
+  if (result === "missing") return res.status(404).json({ error: "Not found" });
+  if (result === "busy") return res.status(409).json({ error: "It's still building. Delete it once it finishes." });
+  res.status(204).end();
 });

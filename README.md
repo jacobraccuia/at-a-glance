@@ -47,7 +47,10 @@ ingest stays until cutover.
 **Feedback** is under Account. Say the change in Talk, or write it there.
 It stays in that list. Build starts the Feedback build workflow on GitHub,
 where Claude Code makes the change and the workflow opens a pull request.
-Open shows the pull request. A failed item says why under its text.
+Each item shows where it is: Not built yet, Starting, Building, Pull request
+ready to review, Merged, Closed without merging, or Failed. Open shows the
+pull request. A failed item says why under its text. Swipe left on iPhone, or
+use the trash button on Mac, to delete an item that is not building.
 Setup: repo secret `ANTHROPIC_API_KEY` (or `CLAUDE_CODE_OAUTH_TOKEN`), the
 Actions setting that lets workflows create pull requests, and
 `FEEDBACK_GITHUB_TOKEN` on the server.

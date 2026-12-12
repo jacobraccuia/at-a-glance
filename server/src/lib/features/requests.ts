@@ -94,6 +94,17 @@ export async function startFeedback(userId: string, id: string) {
   return present({ ...row, status: "queued", detail: null });
 }
 
+/** Remove one feedback item. A build that is still running has to finish first. */
+export async function deleteFeedback(userId: string, id: string): Promise<"deleted" | "missing" | "busy"> {
+  const row = await prisma.featureRequest.findFirst({ where: { id, userId }, select: { id: true, status: true } });
+  if (!row) return "missing";
+  if (row.status === "queued" || row.status === "running") return "busy";
+  const { count } = await prisma.featureRequest.deleteMany({
+    where: { id: row.id, userId, status: { notIn: ["queued", "running"] } },
+  });
+  return count === 1 ? "deleted" : "busy";
+}
+
 /** Move a row to queued only if no agent is working on it. True when this call won. */
 async function claim(id: string): Promise<boolean> {
   const { count } = await prisma.featureRequest.updateMany({
@@ -257,6 +268,34 @@ export async function refreshFeatureRequests() {
     await refreshOne(row).catch((error) => {
       console.error("feature refresh failed", row.id, error instanceof Error ? error.message : error);
     });
+  }
+  // A pull request that is open can still be merged or closed. Check the oldest few each tick.
+  const open = await prisma.featureRequest.findMany({
+    where: { status: "ready", prUrl: { not: null } },
+    take: 10,
+    orderBy: { updatedAt: "asc" },
+  });
+  for (const row of open) {
+    await followPullRequest(row).catch((error) => {
+      console.error("feature refresh failed", row.id, error instanceof Error ? error.message : error);
+    });
+  }
+}
+
+/** Move a ready row to merged or closed when its pull request is. */
+async function followPullRequest(row: { id: string; prUrl: string | null }) {
+  const number = row.prUrl?.match(/\/pull\/(\d+)/)?.[1];
+  if (!number) return;
+  const res = await gh(`/repos/${REPO}/pulls/${number}`);
+  if (!res.ok) return;
+  const pull = await res.json() as { state?: string; merged_at?: string | null };
+  if (pull.merged_at) {
+    await prisma.featureRequest.update({ where: { id: row.id }, data: { status: "merged", detail: null } });
+  } else if (pull.state === "closed") {
+    await prisma.featureRequest.update({ where: { id: row.id }, data: { status: "closed", detail: null } });
+  } else {
+    // Still open. Touch it so the next tick checks others first.
+    await prisma.featureRequest.update({ where: { id: row.id }, data: { updatedAt: new Date() } });
   }
 }
 
