@@ -343,6 +343,8 @@ struct TaskBoardView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 200)
+            // The page only scrolls up and down. Sideways belongs to a row's swipe.
+            .verticalOnlyScroll()
             .animation(.easeOut(duration: 0.35), value: model.landedLine)
             .animation(nil, value: view)
         }
