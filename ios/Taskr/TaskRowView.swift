@@ -141,7 +141,7 @@ struct TaskRowView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title)
-                    .lineLimit(2)
+                    .lineLimit(4)
                     .truncationMode(.tail)
                     .strikethrough(task.status == .completed || stamp != nil, color: palette.muted.opacity(0.45))
                     .foregroundStyle(task.status == .completed || stamp != nil ? palette.ink.opacity(0.82) : palette.ink)

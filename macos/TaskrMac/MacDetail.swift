@@ -53,8 +53,9 @@ struct MacDetail: View {
                         }
                     }
                     card {
-                        TextField("Title", text: $title)
+                        TextField("Title", text: $title, axis: .vertical)
                             .font(.title3.weight(.semibold))
+                            .lineLimit(1...10)
                             .textFieldStyle(.plain)
                         TextField("Notes", text: $notes, axis: .vertical)
                             .lineLimit(2...5)
