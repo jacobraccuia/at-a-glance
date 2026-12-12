@@ -14,6 +14,7 @@ struct FeedbackView: View {
     @State private var items: [FeedbackItem] = []
     @State private var draft = ""
     @State private var sending = false
+    @State private var loaded = false
     @State private var error: String?
 
     var body: some View {
@@ -21,48 +22,57 @@ struct FeedbackView: View {
             Section {
                 TextField("Something Taskr should do", text: $draft, axis: .vertical)
                     .lineLimit(2...4)
-                    .onSubmit { Task { await save() } }
                 Button(sending ? "Adding…" : "Add") { Task { await save() } }
                     .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(palette.danger)
                 }
             }
-            Section {
+            Section(items.isEmpty ? "" : "Your feedback") {
                 if items.isEmpty {
-                    Text("Nothing yet.").foregroundStyle(palette.muted)
+                    Text(loaded ? "Nothing yet." : "Loading…").foregroundStyle(palette.muted)
                 }
                 ForEach(items) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(item.text)
+                            Text(stateLabel(item.status))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(stateColor(item.status))
                             if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
-                                Text(detail).font(.footnote).foregroundStyle(palette.danger)
+                                Text(detail).font(.footnote)
+                                    .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         rowAction(item)
                     }
                     .padding(.vertical, 2)
+                    .swipeActions(edge: .trailing) {
+                        if !isBuilding(item) {
+                            Button(role: .destructive) { Task { await remove(item) } } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
                 }
             }
         }
         .navigationTitle("Feedback")
         .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
         .task { await watch() }
     }
 
     @ViewBuilder
     private func rowAction(_ item: FeedbackItem) -> some View {
         switch item.status {
-        case "ready":
+        case "ready", "merged", "closed":
             if let raw = item.prUrl, let url = URL(string: raw) {
                 Link("Open", destination: url)
-            } else {
-                Text("Done").foregroundStyle(palette.muted)
             }
         case "queued", "running":
-            Text("Working").foregroundStyle(palette.muted)
+            ProgressView()
         case "failed":
             Button("Again") { Task { await start(item) } }
                 .buttonStyle(.borderless)
@@ -72,17 +82,48 @@ struct FeedbackView: View {
         }
     }
 
+    private func isBuilding(_ item: FeedbackItem) -> Bool {
+        item.status == "queued" || item.status == "running"
+    }
+
+    private func stateLabel(_ status: String) -> String {
+        switch status {
+        case "queued": return "Starting"
+        case "running": return "Building"
+        case "ready": return "Pull request ready to review"
+        case "merged": return "Merged"
+        case "closed": return "Closed without merging"
+        case "failed": return "Failed"
+        default: return "Not built yet"
+        }
+    }
+
+    private func stateColor(_ status: String) -> Color {
+        switch status {
+        case "queued", "running", "ready": return palette.accent
+        case "merged": return palette.success
+        case "failed": return palette.danger
+        default: return palette.muted
+        }
+    }
+
     private func watch() async {
         await load()
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            guard items.contains(where: { $0.status == "queued" || $0.status == "running" }) else { continue }
+            guard items.contains(where: { isBuilding($0) || $0.status == "ready" }) else { continue }
             await load()
         }
     }
 
     private func load() async {
-        items = (try? await model.api.get("feedback")) ?? items
+        do {
+            items = try await model.api.get("feedback")
+            if error?.hasPrefix("Couldn't load") == true { error = nil }
+        } catch {
+            if !(error is CancellationError) { self.error = "Couldn't load feedback. \(error.localizedDescription)" }
+        }
+        loaded = true
     }
 
     private func save() async {
@@ -97,6 +138,18 @@ struct FeedbackView: View {
             items.insert(saved, at: 0)
         } catch {
             self.error = "Couldn't add that. \(error.localizedDescription)"
+        }
+    }
+
+    private func remove(_ item: FeedbackItem) async {
+        let before = items
+        items.removeAll { $0.id == item.id }
+        do {
+            try await model.api.delete("feedback/\(item.id)")
+            error = nil
+        } catch {
+            items = before
+            self.error = "Couldn't delete that. \(error.localizedDescription)"
         }
     }
 

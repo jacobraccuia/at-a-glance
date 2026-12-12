@@ -258,7 +258,7 @@ model FeatureRequest {
   task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
   /// The words they left. Empty on older rows that still point at a task.
   title     String   @default("")
-  /// stored | queued | running | ready | failed
+  /// stored | queued | running | ready | merged | closed | failed
   status    String   @default("stored")
   agentId   String?
   runId     String?
