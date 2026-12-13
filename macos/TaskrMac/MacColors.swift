@@ -114,3 +114,24 @@ extension Color {
         self.init(red: rgb.0, green: rgb.1, blue: rgb.2)
     }
 }
+
+/// Filled accent button with white text. Use this instead of `.borderedProminent`,
+/// which can draw dark text on the accent fill.
+struct MacAccentButtonStyle: ButtonStyle {
+    @Environment(\.macColors) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 14)
+            .background(
+                palette.accent.opacity(configuration.isPressed ? 0.8 : 1),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .opacity(isEnabled ? 1 : 0.5)
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
+}

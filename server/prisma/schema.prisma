@@ -264,6 +264,11 @@ model FeatureRequest {
   runId     String?
   prUrl     String?
   detail    String?
+  /// While the pull request is open: checking | ready_for_you | needs_you (from its feedback: label).
+  /// Once merged: automatic when the review merged it on its own.
+  review    String?
+  /// When the pull request merged or closed.
+  resolvedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

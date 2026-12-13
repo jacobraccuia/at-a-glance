@@ -47,13 +47,28 @@ ingest stays until cutover.
 **Feedback** is under Account. Say the change in Talk, or write it there.
 It stays in that list. Build starts the Feedback build workflow on GitHub,
 where Claude Code makes the change and the workflow opens a pull request.
-Each item shows where it is: Not built yet, Starting, Building, Pull request
-ready to review, Merged, Closed without merging, or Failed. Open shows the
-pull request. A failed item says why under its text. Swipe left on iPhone, or
+Each item shows where it is: Not built yet, Starting, Building, Failed, or
+its pull request by number. An open one says "open, not merged yet", or what
+the Feedback review decided ("needs you", "reviewed, ready for you to
+merge"). A finished one says Merged (or Merged automatically) or Closed
+without merging, with the day. The server checks open pull requests about
+every 45 seconds and writes that line, so new wording needs no app update.
+Open shows the pull request. A failed item says why under its text. Swipe left on iPhone, or
 use the trash button on Mac, to delete an item that is not building.
 Setup: repo secret `ANTHROPIC_API_KEY` (or `CLAUDE_CODE_OAUTH_TOKEN`), the
 Actions setting that lets workflows create pull requests, and
 `FEEDBACK_GITHUB_TOKEN` on the server.
+
+Each Feedback pull request then runs **Feedback review**
+(`.github/workflows/feedback-review.yml`): the Checks workflow (server tests
+against Postgres, web build, iPhone and Mac builds for what changed), then a
+read-only Claude review. A script, not Claude, merges it or labels it
+`feedback: ready for you` or `feedback: needs you`, with one summary comment.
+The repo variable `FEEDBACK_AUTOMERGE` sets what may merge on its own: `off`,
+`app` (default: only ios/, macos/, docs), or `all` (server and web too, which
+deploys). Database, dependency, auth, integration and workflow changes, large
+diffs, failed checks, and anything short of a low-risk approval always wait.
+Run it by hand from Actions → Feedback review with a pull request number.
 
 ## Prerequisites
 

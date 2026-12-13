@@ -136,3 +136,23 @@ extension EnvironmentValues {
         set { self[PaletteKey.self] = newValue }
     }
 }
+
+/// Filled accent button with white text. Use this instead of `.borderedProminent`,
+/// which can pick up the inherited ink color and draw black text on the accent fill.
+struct AccentButtonStyle: ButtonStyle {
+    @Environment(\.palette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.vertical, 9)
+            .padding(.horizontal, 16)
+            .background(
+                palette.accent.opacity(configuration.isPressed ? 0.8 : 1),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .opacity(isEnabled ? 1 : 0.5)
+    }
+}
