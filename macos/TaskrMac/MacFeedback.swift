@@ -39,9 +39,11 @@ struct MacFeedback: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { Task { await save() } }
                     HStack {
-                        Button(sending ? "Adding…" : "Add") { Task { await save() } }
-                            .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Spacer()
+                        Button(sending ? "Starting…" : "Build") { Task { await save() } }
+                            .buttonStyle(.borderedProminent)
+                            .tint(palette.accent)
+                            .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if let error {
                         Text(error).font(.caption).foregroundStyle(palette.danger)

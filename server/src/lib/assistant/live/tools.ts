@@ -14,7 +14,7 @@ import {
   updateTaskFields,
 } from "../../tasks/service.js";
 import type { HorizonName } from "../../horizons.js";
-import { saveFeedback } from "../../features/requests.js";
+import { saveFeedback, startFeedback } from "../../features/requests.js";
 
 const MUTATIONS = new Set(["create_task", "file_feature", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
 export const MAX_MUTATIONS_PER_DELEGATION = 12;
@@ -142,7 +142,15 @@ export async function executeTool(userId: string, name: string, argsJson: string
         const detail = str(args.detail);
         const saved = await saveFeedback(userId, detail ? `${title}\n${detail}` : title);
         if (!saved) return { ok: false, summary: "Feedback needs a few words.", changed: false };
-        return { ok: true, summary: `Saved in Feedback: "${title}". It waits there until you start it.`, changed: false };
+        const started = await startFeedback(userId, saved.id).catch(() => null);
+        const building = started?.status === "queued" || started?.status === "running";
+        return {
+          ok: true,
+          summary: building
+            ? `Saved in Feedback: "${title}". The build has started.`
+            : `Saved in Feedback: "${title}". It couldn't start building yet; Build is in the Feedback list.`,
+          changed: false,
+        };
       }
       case "update_task": {
         const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));

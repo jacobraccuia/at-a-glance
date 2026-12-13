@@ -22,8 +22,14 @@ struct FeedbackView: View {
             Section {
                 TextField("Something Taskr should do", text: $draft, axis: .vertical)
                     .lineLimit(2...4)
-                Button(sending ? "Adding…" : "Add") { Task { await save() } }
-                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                HStack {
+                    Spacer()
+                    Button(sending ? "Starting…" : "Build") { Task { await save() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.accent)
+                        .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .listRowSeparator(.hidden)
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(palette.danger)
                 }

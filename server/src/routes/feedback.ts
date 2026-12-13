@@ -19,7 +19,9 @@ feedbackRouter.post("/", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Write what you want Taskr to do." });
   const saved = await saveFeedback(req.session.userId!, parsed.data.text);
   if (!saved) return res.status(400).json({ error: "Write what you want Taskr to do." });
-  res.status(201).json(saved);
+  // Saving feedback starts the build right away; no second tap.
+  const started = await startFeedback(req.session.userId!, saved.id).catch(() => null);
+  res.status(201).json(started ?? saved);
 });
 
 feedbackRouter.post("/:id/start", async (req, res) => {
