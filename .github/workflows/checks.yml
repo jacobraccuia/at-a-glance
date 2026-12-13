@@ -1,0 +1,181 @@
+# Taskr checks: server tests, web build, and the iPhone and Mac builds.
+# Runs on every pull request and on main. The Feedback review workflow also
+# calls it for each Feedback pull request, because pull requests that a
+# workflow opens do not start other workflows on their own.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to check out and test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.diff.outputs.server }}
+      web: ${{ steps.diff.outputs.web }}
+      ios: ${{ steps.diff.outputs.ios }}
+      macos: ${{ steps.diff.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # On main, check everything. Otherwise check what the branch changed from main.
+          if [ "$EVENT" = "push" ]; then
+            files="server/ web/ ios/ macos/"
+          else
+            git fetch -q origin main
+            files="$(git diff --name-only "$(git merge-base origin/main HEAD)" HEAD)"
+          fi
+          echo "$files"
+          has() { if printf '%s\n' "$files" | grep -qE "$1"; then echo true; else echo false; fi; }
+          {
+            echo "server=$(has '^(server/|package(-lock)?\.json$)')"
+            echo "web=$(has '^(web/|package(-lock)?\.json$)')"
+            echo "ios=$(has '^ios/')"
+            echo "macos=$(has '^macos/')"
+          } >> "$GITHUB_OUTPUT"
+
+  server:
+    name: Server tests
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: taskr
+          POSTGRES_PASSWORD: taskr
+          POSTGRES_DB: taskr_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U taskr"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://taskr:taskr@localhost:5432/taskr_test
+      SESSION_SECRET: ci-only-session-secret
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Apply migrations to an empty database
+        run: npx prisma migrate deploy
+      - name: Type check
+        run: npm run build
+      - name: Tests
+        run: npm test
+
+  web:
+    name: Web build
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+
+  ios:
+    name: iPhone build
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Fetch WebRTC (kept out of git)
+        working-directory: ios/Vendor/WebRTC
+        run: |
+          set -euo pipefail
+          curl -fsSL -o webrtc.zip https://github.com/stasel/WebRTC/releases/download/158.0.0/WebRTC-M158.xcframework.zip
+          echo "dd26ba28fb9c8dbc82f4be3085e8d112a4e2a4e654e1786a9977a748c24c4912  webrtc.zip" | shasum -a 256 -c -
+          unzip -q webrtc.zip
+          rm webrtc.zip
+          ls
+      - name: Build for the simulator, no signing
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/Taskr.xcodeproj -scheme Taskr \
+            -destination 'generic/platform=iOS Simulator' \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 150
+
+  macos:
+    name: Mac build
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Build, no signing
+        run: |
+          set -o pipefail
+          xcodebuild -project macos/TaskrMac.xcodeproj -scheme TaskrMac \
+            -destination 'generic/platform=macOS' \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 150
+
+  # One stable name to require in branch protection and to read from the review.
+  result:
+    name: All checks
+    needs: [changes, server, web, ios, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) echo "A check did not pass." >&2; exit 1 ;; esac
+          done
