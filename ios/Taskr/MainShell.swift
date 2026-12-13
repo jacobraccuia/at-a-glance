@@ -152,7 +152,7 @@ struct MainShell: View {
     }
 }
 
-private struct CapturedTask: Decodable {
+struct CapturedTask: Decodable {
     let id: String
     let title: String
     let notes: String?
@@ -232,6 +232,9 @@ private struct CaptureBar: View {
             model.commitAdds(ids, server: created.map(\.task))
             model.noteLanding(created.map { $0.horizon ?? "later" })
             NotificationCenter.default.post(name: .taskrTasksChanged, object: nil)
+        } catch let error as APIError where error.isOffline {
+            // No connection: keep the row, save it, send it when we are back online.
+            model.enqueue(ids, text: text, bucketId: bucketId)
         } catch {
             model.dropAdds(ids)
             draft = text

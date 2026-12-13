@@ -20,6 +20,9 @@ time on that same day shows an Overdue pill beside the date. **Hide work**
 drops the Work bucket until you turn it back on.
 The last signed-in account and the last Today and Everything lists stay
 on the device. A save older than 5 minutes says Out of date.
+Tasks added with no connection stay on the list, are saved on the device,
+and are sent when the app next reaches the server. Only adding works
+offline; other edits still need a connection.
 New follow-ups show as a pending bar. Each integration can send them to
 pending or always create them. Gmail and Slack connect the same way once
 their app secrets are set. A task can repeat. Done starts closed.

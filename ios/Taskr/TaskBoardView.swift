@@ -671,6 +671,7 @@ struct TaskBoardView: View {
                 ), view: target.rawValue)
             }
             model.sweepAdds(Set(snap.tasks.map(\.id) + snap.tomorrowTasks.map(\.id) + snap.finished.map(\.id)))
+            if model.hasQueuedAdds { Task { await model.flushOutbox() } }
             let visible = target == view && targetSearch == search && targetStatus == statusFilter
             if visible {
                 buckets = nextBuckets

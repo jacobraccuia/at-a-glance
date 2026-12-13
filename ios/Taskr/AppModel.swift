@@ -86,12 +86,15 @@ final class AppModel: ObservableObject {
         if let saved = LocalBoard.loadAccount() {
             user = saved
         }
+        restoreOutbox()
         do {
             let fresh: UserAccount = try await api.get("auth/me")
             adopt(fresh)
             await syncBoard()
+            await flushOutbox()
         } catch {
             if (error as? APIError)?.status == 401 {
+                resetOutbox()
                 LocalBoard.clear()
                 user = nil
             }
@@ -134,6 +137,7 @@ final class AppModel: ObservableObject {
     /// Keep this account on disk. A different account drops the previous list.
     private func adopt(_ account: UserAccount) {
         if LocalBoard.loadAccount()?.id != account.id {
+            resetOutbox()
             LocalBoard.clearBoards()
         }
         user = account
@@ -247,7 +251,7 @@ final class AppModel: ObservableObject {
     }
 
     /// One row per line, on screen now. Today until the server says otherwise.
-    func stageAdds(_ text: String, bucketId: String? = nil) -> [String] {
+    func stageAdds(_ text: String, bucketId: String? = nil, ids reuse: [String]? = nil) -> [String] {
         let lines = text
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -256,8 +260,8 @@ final class AppModel: ObservableObject {
         let now = ISO8601.string(Date())
         var ids: [String] = []
         var made: [LocalAdd] = []
-        for title in titles {
-            let id = "local-\(UUID().uuidString)"
+        for (index, title) in titles.enumerated() {
+            let id = reuse?.indices.contains(index) == true ? reuse![index] : "local-\(UUID().uuidString)"
             ids.append(id)
             made.append(LocalAdd(id: id, serverId: nil, task: TaskItem(
                 id: id,
@@ -303,6 +307,56 @@ final class AppModel: ObservableObject {
         localAdds.removeAll { ids.contains($0.id) }
     }
 
+    /// Adds that could not reach the server. They stay on screen and on disk until sent.
+    private var outbox: [LocalBoard.QueuedCapture] = LocalBoard.loadOutbox()
+    private var flushing = false
+
+    var hasQueuedAdds: Bool { !outbox.isEmpty }
+
+    /// Different account or signed out: queued adds must not go to someone else.
+    private func resetOutbox() {
+        dropAdds(outbox.flatMap(\.ids))
+        outbox = []
+        LocalBoard.saveOutbox([])
+    }
+
+    /// Put saved offline adds back on screen after a relaunch.
+    func restoreOutbox() {
+        for item in outbox where !localAdds.contains(where: { item.ids.contains($0.id) }) {
+            _ = stageAdds(item.text, bucketId: item.bucketId, ids: item.ids)
+        }
+    }
+
+    func enqueue(_ ids: [String], text: String, bucketId: String?) {
+        outbox.append(LocalBoard.QueuedCapture(ids: ids, text: text, bucketId: bucketId))
+        LocalBoard.saveOutbox(outbox)
+    }
+
+    /// Send queued adds in order. Stops at the first connection failure.
+    /// A server refusal drops that add so it cannot block the rest.
+    func flushOutbox() async {
+        guard !flushing, !outbox.isEmpty, user != nil else { return }
+        flushing = true
+        defer { flushing = false }
+        struct Body: Encodable { let text: String; let addToToday: Bool; let bucketId: String? }
+        var sent = false
+        while let item = outbox.first {
+            do {
+                let created: [CapturedTask] = try await api.post("tasks/quick-capture", body: Body(text: item.text, addToToday: true, bucketId: item.bucketId))
+                commitAdds(item.ids, server: created.map(\.task))
+                sent = true
+            } catch let error as APIError where error.status.map({ $0 >= 500 }) ?? true {
+                // Offline, timed out, or a server error: keep it and try again later.
+                break
+            } catch {
+                dropAdds(item.ids)
+            }
+            outbox.removeFirst()
+            LocalBoard.saveOutbox(outbox)
+        }
+        if sent { NotificationCenter.default.post(name: .taskrTasksChanged, object: nil) }
+    }
+
     func sweepAdds(_ seen: Set<String>) {
         guard !seen.isEmpty else { return }
         localAdds.removeAll { add in
@@ -336,6 +390,7 @@ final class AppModel: ObservableObject {
         try? await api.discard("auth/logout")
         HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
         SessionShare.clear()
+        resetOutbox()
         LocalBoard.clear()
         await DueAlerts.clear()
         user = nil
