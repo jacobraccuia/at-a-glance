@@ -45,13 +45,16 @@ export function noticeFeatureTask(userId: string, taskId: string) {
 }
 
 export async function listFeedback(userId: string) {
-  const rows = await prisma.featureRequest.findMany({
-    where: { userId },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { task: { select: { title: true, notes: true } } },
-  });
-  return rows.map(present);
+  const [rows, prefs] = await Promise.all([
+    prisma.featureRequest.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: { task: { select: { title: true, notes: true } } },
+    }),
+    prisma.userPreferences.findUnique({ where: { userId }, select: { timezone: true } }),
+  ]);
+  return rows.map((row) => present(row, prefs?.timezone));
 }
 
 export async function saveFeedback(userId: string, text: string) {
@@ -115,25 +118,75 @@ async function claim(id: string): Promise<boolean> {
         { status: "stored", agentId: null },
       ],
     },
-    data: { status: "queued", detail: null, agentId: null, runId: null, prUrl: null },
+    data: { status: "queued", detail: null, agentId: null, runId: null, prUrl: null, review: null, resolvedAt: null },
   });
   return count === 1;
 }
 
-function present(row: {
+type FeedbackRow = {
   id: string;
   title: string;
   status: string;
   prUrl: string | null;
   detail?: string | null;
+  review?: string | null;
+  resolvedAt?: Date | null;
   createdAt: Date;
   task?: { title: string; notes?: string | null } | null;
-}) {
+};
+
+/** accent: in progress. attention: waiting on you. success: merged. danger: failed. muted: nothing to do. */
+export type FeedbackTone = "accent" | "attention" | "success" | "danger" | "muted";
+
+export function prNumberFrom(prUrl: string | null | undefined): number | null {
+  const match = prUrl?.match(/\/pull\/(\d+)/);
+  return match ? Number(match[1]) : null;
+}
+
+function shortDay(date: Date, timeZone: string): string {
+  try {
+    return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
+  } catch {
+    return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  }
+}
+
+/** The one line the apps show under a feedback item, and its color. */
+export function describeFeedback(row: FeedbackRow, timeZone = "UTC"): { statusText: string; tone: FeedbackTone } {
+  const number = prNumberFrom(row.prUrl);
+  const pr = number ? `PR #${number}` : "Pull request";
+  const on = row.resolvedAt ? ` ${shortDay(row.resolvedAt, timeZone)}` : "";
+  switch (row.status) {
+    case "queued": return { statusText: "Starting", tone: "accent" };
+    case "running": return { statusText: "Building", tone: "accent" };
+    case "failed": return { statusText: "Failed", tone: "danger" };
+    case "ready":
+      if (row.review === "needs_you") return { statusText: `${pr} needs you before it can merge`, tone: "attention" };
+      if (row.review === "ready_for_you") return { statusText: `${pr} reviewed, ready for you to merge`, tone: "attention" };
+      if (row.review === "automatic") return { statusText: `${pr} approved, merging`, tone: "accent" };
+      return { statusText: `${pr} open, not merged yet`, tone: "accent" };
+    case "merged":
+      return {
+        statusText: `${row.review === "automatic" ? "Merged automatically" : "Merged"}${on} (${pr})`,
+        tone: "success",
+      };
+    case "closed": return { statusText: `Closed without merging${on} (${pr})`, tone: "muted" };
+    default: return { statusText: "Not built yet", tone: "muted" };
+  }
+}
+
+function present(row: FeedbackRow, timeZone?: string | null) {
+  const { statusText, tone } = describeFeedback(row, timeZone || "UTC");
   return {
     id: row.id,
     text: row.title || row.task?.title || "Feature request",
     status: row.status,
+    statusText,
+    tone,
     prUrl: row.prUrl,
+    prNumber: prNumberFrom(row.prUrl),
+    review: row.status === "ready" || row.status === "merged" ? row.review ?? null : null,
+    resolvedAt: row.resolvedAt ?? null,
     detail: row.status === "failed" || row.status === "stored" ? row.detail ?? null : null,
     createdAt: row.createdAt,
   };
@@ -269,9 +322,13 @@ export async function refreshFeatureRequests() {
       console.error("feature refresh failed", row.id, error instanceof Error ? error.message : error);
     });
   }
-  // A pull request that is open can still be merged or closed. Check the oldest few each tick.
+  // A pull request that is open can still be merged or closed. Check the oldest few each tick,
+  // plus finished rows from before the merge date was kept.
   const open = await prisma.featureRequest.findMany({
-    where: { status: "ready", prUrl: { not: null } },
+    where: {
+      prUrl: { not: null },
+      OR: [{ status: "ready" }, { status: { in: ["merged", "closed"] }, resolvedAt: null }],
+    },
     take: 10,
     orderBy: { updatedAt: "asc" },
   });
@@ -282,21 +339,46 @@ export async function refreshFeatureRequests() {
   }
 }
 
-/** Move a ready row to merged or closed when its pull request is. */
+type PullState = {
+  state?: string;
+  merged_at?: string | null;
+  closed_at?: string | null;
+  labels?: Array<{ name?: string } | string>;
+};
+
+/** What the Feedback review said, from the label it put on the pull request. */
+export function reviewFromLabels(labels: PullState["labels"]): string | null {
+  const names = (labels ?? []).map((label) => (typeof label === "string" ? label : label.name ?? "").trim().toLowerCase());
+  if (names.includes("feedback: needs you")) return "needs_you";
+  if (names.includes("feedback: ready for you")) return "ready_for_you";
+  if (names.includes("feedback: merged automatically")) return "automatic";
+  return null;
+}
+
+/** Where a pull request stands, as a row update. */
+export function pullRequestUpdate(pull: PullState): { status: string; review: string | null; resolvedAt: Date | null } {
+  const review = reviewFromLabels(pull.labels);
+  if (pull.merged_at) return { status: "merged", review, resolvedAt: new Date(pull.merged_at) };
+  if (pull.state === "closed") return { status: "closed", review, resolvedAt: pull.closed_at ? new Date(pull.closed_at) : new Date() };
+  return { status: "ready", review, resolvedAt: null };
+}
+
+/** Keep a row in step with its pull request: open (and what the review said), merged, or closed. */
 async function followPullRequest(row: { id: string; prUrl: string | null }) {
-  const number = row.prUrl?.match(/\/pull\/(\d+)/)?.[1];
+  const number = prNumberFrom(row.prUrl);
   if (!number) return;
   const res = await gh(`/repos/${REPO}/pulls/${number}`);
-  if (!res.ok) return;
-  const pull = await res.json() as { state?: string; merged_at?: string | null };
-  if (pull.merged_at) {
-    await prisma.featureRequest.update({ where: { id: row.id }, data: { status: "merged", detail: null } });
-  } else if (pull.state === "closed") {
-    await prisma.featureRequest.update({ where: { id: row.id }, data: { status: "closed", detail: null } });
-  } else {
-    // Still open. Touch it so the next tick checks others first.
+  if (!res.ok) {
+    // Touch it so one pull request GitHub won't show can't hold up the rest.
     await prisma.featureRequest.update({ where: { id: row.id }, data: { updatedAt: new Date() } });
+    return;
   }
+  const next = pullRequestUpdate(await res.json() as PullState);
+  // Always write, which also moves updatedAt so the next tick checks others first.
+  await prisma.featureRequest.update({
+    where: { id: row.id },
+    data: { ...next, ...(next.status === "ready" ? {} : { detail: null }) },
+  });
 }
 
 async function refreshOne(row: { id: string; agentId: string | null; runId: string | null; updatedAt: Date }) {
