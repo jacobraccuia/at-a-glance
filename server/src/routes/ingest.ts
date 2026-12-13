@@ -3,7 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db/client.js";
 import { logTaskEvent } from "../lib/taskEvents.js";
-import { ensureWorkBucket } from "../lib/defaultBucket.js";
+import { krispDefaultsFor, placementFor } from "../lib/integrations/taskDefaults.js";
 import { requireIngestAuth } from "../middleware/requireIngestAuth.js";
 
 export const ingestRouter = Router();
@@ -37,7 +37,7 @@ ingestRouter.post("/meetings", requireIngestAuth, async (req, res) => {
     return res.json({ results: [] });
   }
 
-  const bucket = await ensureWorkBucket(userId);
+  const placement = await placementFor(userId, await krispDefaultsFor(userId));
   const results: { externalId: string; taskId: string; result: "created" | "exists" }[] = [];
 
   for (const item of parsed.data.tasks) {
@@ -54,7 +54,9 @@ ingestRouter.post("/meetings", requireIngestAuth, async (req, res) => {
         const created = await tx.task.create({
           data: {
             userId,
-            bucketId: bucket.id,
+            bucketId: placement.bucketId,
+            hardDeadline: placement.hardDeadline,
+            deadlineSource: placement.hardDeadline ? "inferred" : null,
             title: item.title,
             notes: item.notes,
             origin: "import",

@@ -113,6 +113,7 @@ model Bucket {
 
   tasks   Task[]
   lessons BucketLesson[]
+  integrationDefaults IntegrationConnection[]
 
   @@index([userId])
 }
@@ -490,6 +491,11 @@ model IntegrationConnection {
   processingEnabled    Boolean        @default(false)
   automaticIngestion   Boolean        @default(false)
   allowSharedMeetings  Boolean        @default(false)
+  /// Bucket for tasks this integration creates. Null means Work.
+  defaultBucketId      String?
+  defaultBucket        Bucket?        @relation(fields: [defaultBucketId], references: [id], onDelete: SetNull)
+  /// Deadline for tasks this integration creates, in days after the day it is added. Null means none.
+  defaultDueDays       Int?
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
 

@@ -2,6 +2,7 @@ import { describe, it, expect, afterAll } from "vitest";
 import { prisma } from "../src/db/client.js";
 import { publishCandidateToTask } from "../src/lib/integrations/publish.js";
 import { isExcludedByMetadata } from "../src/lib/integrations/scope.js";
+import { addDaysToDateString, getCurrentDateInTimeZone, startOfDayInTimeZone } from "../src/lib/timezone.js";
 
 const email = `pub-${Date.now()}@example.com`;
 
@@ -93,5 +94,83 @@ describe("publish and exclusion", () => {
 
     const count = await prisma.task.count({ where: { userId: user.id, title: "Contact Blackstone" } });
     expect(count).toBe(1);
+  });
+
+  it("puts tasks in the integration's bucket with its default deadline", async () => {
+    const user = await prisma.user.create({
+      data: {
+        email: `defaults-${email}`,
+        passwordHash: "x",
+        displayName: "Defaults",
+        preferences: { create: { timezone: "America/New_York" } },
+        buckets: { create: [{ name: "Main", isDefault: true }, { name: "Clients" }] },
+      },
+      include: { buckets: true },
+    });
+    const clients = user.buckets.find((b) => b.name === "Clients")!;
+    try {
+      const connection = await prisma.integrationConnection.create({
+        data: {
+          userId: user.id,
+          provider: "gmail",
+          mode: "live",
+          legacyWriterRetired: true,
+          defaultBucketId: clients.id,
+          defaultDueDays: 3,
+        },
+      });
+      const source = await prisma.sourceRecord.create({
+        data: { connectionId: connection.id, providerObjectId: "msg_defaults", processingState: "processed" },
+      });
+      const candidate = await prisma.candidate.create({
+        data: { userId: user.id, sourceId: source.id, title: "Send the deck", group: "my_actions" },
+      });
+      const preview = {
+        title: "Send the deck",
+        nextStep: null,
+        contact: null,
+        description: null,
+        outcome: "publish" as const,
+        reason: "test",
+      };
+      const result = await publishCandidateToTask({
+        userId: user.id,
+        candidateId: candidate.id,
+        sourceId: source.id,
+        preview,
+        actor: "system",
+        reason: "test",
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const task = await prisma.task.findUnique({ where: { id: result.taskId } });
+      expect(task?.bucketId).toBe(clients.id);
+      expect(task?.deadlineSource).toBe("inferred");
+      const today = getCurrentDateInTimeZone("America/New_York");
+      expect(task?.hardDeadline?.toISOString()).toBe(
+        startOfDayInTimeZone(addDaysToDateString(today, 3), "America/New_York").toISOString()
+      );
+
+      // An archived bucket falls back to Work, and no deadline means none.
+      await prisma.bucket.update({ where: { id: clients.id }, data: { archivedAt: new Date() } });
+      await prisma.integrationConnection.update({ where: { id: connection.id }, data: { defaultDueDays: null } });
+      const second = await prisma.candidate.create({
+        data: { userId: user.id, sourceId: source.id, title: "Book the room", group: "my_actions" },
+      });
+      const next = await publishCandidateToTask({
+        userId: user.id,
+        candidateId: second.id,
+        sourceId: source.id,
+        preview: { ...preview, title: "Book the room" },
+        actor: "system",
+        reason: "test",
+      });
+      if (!next.ok) throw new Error("publish failed");
+      const fallback = await prisma.task.findUnique({ where: { id: next.taskId }, include: { bucket: true } });
+      expect(fallback?.bucket?.name).toBe("Work");
+      expect(fallback?.hardDeadline).toBeNull();
+    } finally {
+      await prisma.user.delete({ where: { id: user.id } });
+    }
   });
 });
