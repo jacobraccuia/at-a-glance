@@ -27,7 +27,7 @@ struct MacBoard: View {
                         VStack(spacing: 0) {
                             header
                             list
-                            capture
+                            if model.picking { pickBar } else { capture }
                         }
                         .frame(maxWidth: sideBySide && detail != nil ? 480 : .infinity, maxHeight: .infinity)
                         if sideBySide, let task = detail {
@@ -78,6 +78,10 @@ struct MacBoard: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(palette.ink)
                 Spacer()
+                icon("checklist", model.picking ? "Cancel select" : "Select", on: model.picking) {
+                    model.picked = []
+                    model.picking.toggle()
+                }
                 icon("clock.arrow.circlepath", "Recent") { recentOpen = true }
                 icon("magnifyingglass", "Search", on: searchOpen || !model.search.isEmpty) { searchOpen.toggle() }
                 icon("slider.horizontal.3", "Filters", on: filtersOpen || filtersOn) { filtersOpen.toggle() }
@@ -389,7 +393,49 @@ struct MacBoard: View {
         }
     }
 
+    private var pickBar: some View {
+        HStack {
+            Button("Cancel") {
+                model.picked = []
+                model.picking = false
+            }
+            Spacer()
+            Button(role: .destructive) {
+                Task { await model.dropPicked() }
+            } label: {
+                Text(model.picked.isEmpty ? "Delete" : "Delete \(model.picked.count)")
+            }
+            .disabled(model.picked.isEmpty)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
     private func taskRow(_ task: MacTask, place: Horizon) -> some View {
+        if model.picking {
+            let on = model.picked.contains(task.id)
+            let canPick = !task.id.hasPrefix("local-")
+            HStack(spacing: 8) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(on ? palette.accent : palette.muted)
+                MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed", overdue: MacDue.task(task, zone: model.user?.timezone)) {
+                } open: {}
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard canPick else { return }
+                if on { model.picked.remove(task.id) } else { model.picked.insert(task.id) }
+            }
+            .id(task.id + place.rawValue)
+        } else {
+            swipeableRow(task, place: place)
+        }
+    }
+
+    private func swipeableRow(_ task: MacTask, place: Horizon) -> some View {
         MacTaskLine(task: task, zone: model.user?.timezone, done: task.status == "completed", overdue: MacDue.task(task, zone: model.user?.timezone)) {
             await model.toggle(task)
         } open: {

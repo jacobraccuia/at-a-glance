@@ -96,7 +96,7 @@ struct TaskRowView: View {
     }
 
     private func track(_ dx: CGFloat) {
-        guard task.status != .completed, stamp == nil else { return }
+        guard !model.picking, task.status != .completed, stamp == nil else { return }
         let rightCap = (rightMarks.last ?? 0) + (rightMarks.isEmpty ? 0 : 80)
         dragX = min(rightCap, max(-320, dx))
         onClaimSwipe(dragX <= -archiveAt || (rightMarks.first.map { dragX >= $0 } ?? false))
@@ -107,7 +107,7 @@ struct TaskRowView: View {
         let amount = committed ? dx : 0
         dragX = 0
         onClaimSwipe(false)
-        guard committed, task.status != .completed, stamp == nil else { return }
+        guard committed, !model.picking, task.status != .completed, stamp == nil else { return }
         if amount <= -deleteAt {
             Task { await delete() }
         } else if amount <= -archiveAt {
@@ -115,6 +115,15 @@ struct TaskRowView: View {
         } else if let step = rightStep(amount) {
             let back = place.rawValue
             Task { await settle(step.label) { await move(step.horizon, back: back, name: step.label) } }
+        }
+    }
+
+    private func pick() {
+        guard !task.id.hasPrefix("local-") else { return }
+        if model.picked.contains(task.id) {
+            model.picked.remove(task.id)
+        } else {
+            model.picked.insert(task.id)
         }
     }
 
@@ -127,16 +136,26 @@ struct TaskRowView: View {
 
     private var rowBody: some View {
         HStack(alignment: .center, spacing: 10) {
-            Button {
-                Task { await toggle() }
-            } label: {
-                Image(systemName: task.status == .completed || poof ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(task.status == .completed || poof ? palette.success : palette.muted)
-                    .frame(width: 32, height: 32)
-                    .scaleEffect(poof ? 1.15 : 1)
+            if model.picking {
+                Button { pick() } label: {
+                    Image(systemName: model.picked.contains(task.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(model.picked.contains(task.id) ? palette.accent : palette.muted)
+                        .frame(width: 32, height: 32)
+                }
+                .accessibilityLabel(model.picked.contains(task.id) ? "Selected" : "Select")
+            } else {
+                Button {
+                    Task { await toggle() }
+                } label: {
+                    Image(systemName: task.status == .completed || poof ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(task.status == .completed || poof ? palette.success : palette.muted)
+                        .frame(width: 32, height: 32)
+                        .scaleEffect(poof ? 1.15 : 1)
+                }
+                .accessibilityLabel(task.status == .completed ? "Mark not done" : "Mark done")
             }
-            .accessibilityLabel(task.status == .completed ? "Mark not done" : "Mark done")
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title)
@@ -154,7 +173,7 @@ struct TaskRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(
                 RowSwipeCatcher(
-                    onTap: { onOpen() },
+                    onTap: { if model.picking { pick() } else { onOpen() } },
                     onMove: { track($0) },
                     onFinish: { finish($0, committed: $1) }
                 )
