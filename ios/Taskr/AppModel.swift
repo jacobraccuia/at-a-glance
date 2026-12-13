@@ -20,6 +20,9 @@ final class AppModel: ObservableObject {
     }
     /// Bumps when Talk closes so Today/All reload what the assistant just did.
     @Published var boardRevision = 0
+    /// Select mode: tapping rows picks them, and one button deletes the lot.
+    @Published var picking = false
+    @Published var picked: Set<String> = []
     @Published var talkKind: TalkKind = .live
     /// "" is All. A session filter, not remembered, so the board opens on All.
     @Published var bucketSpot = ""

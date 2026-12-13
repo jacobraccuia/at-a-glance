@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 struct MacUser: Codable {
     let id: String
@@ -216,6 +217,9 @@ final class MacModel: ObservableObject {
     @Published var landedPlace: String?
     private var landedFade: Task<Void, Never>?
     @Published var talkOpen = false
+    /// Select mode: click rows to pick them, then delete them together.
+    @Published var picking = false
+    @Published var picked: Set<String> = []
     /// Task a notification or calendar link asked to open.
     @Published var incoming: MacTask?
     /// Typed tasks shown before the server answers.
@@ -535,6 +539,36 @@ final class MacModel: ObservableObject {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Deletes every picked task. Rows leave the list at once, then the list reloads.
+    func dropPicked() async {
+        let ids = picked
+        guard !ids.isEmpty else { return }
+        let titles = Dictionary(
+            (tasks + tomorrowTasks + finished).map { ($0.id, $0.title) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var gone: Set<String> = []
+        for id in ids {
+            do {
+                try await api.postVoid("tasks/\(id)/drop")
+                gone.insert(id)
+                MacRecent.add(taskId: id, title: titles[id] ?? "Task", action: "Deleted", horizon: nil, reopen: true)
+            } catch {}
+        }
+        withAnimation(.easeOut(duration: 0.25)) {
+            tasks.removeAll { gone.contains($0.id) }
+            tomorrowTasks.removeAll { gone.contains($0.id) }
+            finished.removeAll { gone.contains($0.id) }
+            picked.subtract(gone)
+        }
+        if picked.isEmpty {
+            picking = false
+        } else {
+            self.error = "Couldn't delete \(picked.count) of them. Try again."
+        }
+        await reload()
     }
 
     func reopen(_ id: String) async {
