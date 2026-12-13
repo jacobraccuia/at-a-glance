@@ -8,6 +8,10 @@ struct MacFeedbackItem: Codable, Identifiable {
     var detail: String?
 }
 
+private struct MacFeedbackSettings: Codable {
+    var autoBuild: Bool
+}
+
 struct MacFeedback: View {
     @EnvironmentObject private var model: MacModel
     @Environment(\.macColors) private var palette
@@ -17,6 +21,7 @@ struct MacFeedback: View {
     @State private var sending = false
     @State private var loaded = false
     @State private var error: String?
+    @State private var autoBuild = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -34,6 +39,13 @@ struct MacFeedback: View {
             .padding(16)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    Toggle("Build automatically", isOn: Binding(
+                        get: { autoBuild },
+                        set: { newValue in Task { await setAutoBuild(newValue) } }
+                    ))
+                    .foregroundStyle(palette.ink)
+                    Text("When on, new feedback starts building as soon as you add it.")
+                        .font(.caption).foregroundStyle(palette.muted)
                     TextField("Something Taskr should do", text: $draft, axis: .vertical)
                         .lineLimit(2...4)
                         .textFieldStyle(.roundedBorder)
@@ -133,7 +145,23 @@ struct MacFeedback: View {
         }
     }
 
+    private func setAutoBuild(_ on: Bool) async {
+        let before = autoBuild
+        autoBuild = on
+        do {
+            let saved: MacFeedbackSettings = try await model.api.patch("feedback/settings", body: MacFeedbackSettings(autoBuild: on))
+            autoBuild = saved.autoBuild
+            error = nil
+        } catch {
+            autoBuild = before
+            self.error = "Couldn't change that. \(error.localizedDescription)"
+        }
+    }
+
     private func watch() async {
+        if let settings: MacFeedbackSettings = try? await model.api.get("feedback/settings") {
+            autoBuild = settings.autoBuild
+        }
         await load()
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 4_000_000_000)

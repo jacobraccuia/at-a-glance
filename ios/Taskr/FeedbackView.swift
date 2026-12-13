@@ -8,6 +8,10 @@ struct FeedbackItem: Codable, Identifiable {
     var detail: String?
 }
 
+private struct FeedbackSettings: Codable {
+    var autoBuild: Bool
+}
+
 struct FeedbackView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.palette) private var palette
@@ -16,9 +20,18 @@ struct FeedbackView: View {
     @State private var sending = false
     @State private var loaded = false
     @State private var error: String?
+    @State private var autoBuild = false
 
     var body: some View {
         List {
+            Section {
+                Toggle("Build automatically", isOn: Binding(
+                    get: { autoBuild },
+                    set: { newValue in Task { await setAutoBuild(newValue) } }
+                ))
+            } footer: {
+                Text("When on, new feedback starts building as soon as you add it.")
+            }
             Section {
                 TextField("Something Taskr should do", text: $draft, axis: .vertical)
                     .lineLimit(2...4)
@@ -107,7 +120,23 @@ struct FeedbackView: View {
         }
     }
 
+    private func setAutoBuild(_ on: Bool) async {
+        let before = autoBuild
+        autoBuild = on
+        do {
+            let saved: FeedbackSettings = try await model.api.patch("feedback/settings", body: FeedbackSettings(autoBuild: on))
+            autoBuild = saved.autoBuild
+            error = nil
+        } catch {
+            autoBuild = before
+            self.error = "Couldn't change that. \(error.localizedDescription)"
+        }
+    }
+
     private func watch() async {
+        if let settings: FeedbackSettings = try? await model.api.get("feedback/settings") {
+            autoBuild = settings.autoBuild
+        }
         await load()
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
