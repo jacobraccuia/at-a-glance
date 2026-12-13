@@ -47,6 +47,8 @@ ingest stays until cutover.
 **Feedback** is under Account. Say the change in Talk, or write it there.
 It stays in that list. Build starts the Feedback build workflow on GitHub,
 where Claude Code makes the change and the workflow opens a pull request.
+**Build automatically** (on the Feedback screen, off by default) starts the
+build as soon as an item is added, including from Talk.
 Each item shows where it is: Not built yet, Starting, Building, Failed, or
 its pull request by number. An open one says "open, not merged yet", or what
 the Feedback review decided ("needs you", "reviewed, ready for you to

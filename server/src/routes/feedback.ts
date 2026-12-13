@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../middleware/requireAuth.js";
-import { deleteFeedback, listFeedback, saveFeedback, startFeedback } from "../lib/features/requests.js";
+import { deleteFeedback, getAutoBuild, listFeedback, setAutoBuild, saveFeedback, startFeedback } from "../lib/features/requests.js";
 
 export const feedbackRouter = Router();
 feedbackRouter.use(requireAuth);
@@ -10,7 +10,17 @@ feedbackRouter.get("/", async (req, res) => {
   res.json(await listFeedback(req.session.userId!));
 });
 
-const saveSchema = z.object({
+feedbackRouter.get("/settings", async (req, res) => {
+  res.json({ autoBuild: await getAutoBuild(req.session.userId!) });
+});
+
+feedbackRouter.patch("/settings", async (req, res) => {
+  const parsed = z.object({ autoBuild: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "autoBuild must be true or false." });
+  res.json({ autoBuild: await setAutoBuild(req.session.userId!, parsed.data.autoBuild) });
+});
+
+const saveSchema =z.object({
   text: z.string().trim().min(1).max(2000),
 });
 

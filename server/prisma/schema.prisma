@@ -91,6 +91,8 @@ model UserPreferences {
   hideWork     Boolean  @default(false)
   hideFinished Boolean  @default(false)
   winMinutes   Int      @default(30)
+  /// True to start the Claude build as soon as a feedback item is saved.
+  autoBuildFeedback Boolean @default(false)
   /// True after a device has saved these board settings onto the account.
   boardSet     Boolean  @default(false)
   createdAt    DateTime @default(now())

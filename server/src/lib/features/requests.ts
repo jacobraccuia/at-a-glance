@@ -63,7 +63,26 @@ export async function saveFeedback(userId: string, text: string) {
   const row = await prisma.featureRequest.create({
     data: { userId, title, status: "stored" },
   });
+  if (await getAutoBuild(userId)) {
+    const started = await startFeedback(userId, row.id).catch(() => null);
+    if (started) return started;
+  }
   return present(row);
+}
+
+export async function getAutoBuild(userId: string): Promise<boolean> {
+  const prefs = await prisma.userPreferences.findUnique({ where: { userId }, select: { autoBuildFeedback: true } });
+  return prefs?.autoBuildFeedback ?? false;
+}
+
+export async function setAutoBuild(userId: string, on: boolean): Promise<boolean> {
+  const prefs = await prisma.userPreferences.upsert({
+    where: { userId },
+    create: { userId, autoBuildFeedback: on },
+    update: { autoBuildFeedback: on },
+    select: { autoBuildFeedback: true },
+  });
+  return prefs.autoBuildFeedback;
 }
 
 export async function startFeedback(userId: string, id: string) {
