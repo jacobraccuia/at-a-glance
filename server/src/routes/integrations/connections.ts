@@ -16,6 +16,7 @@ import { publishCandidateToTask, createNotice } from "../../lib/integrations/pub
 import { evidenceForViewer, isMe, isUsersAction } from "../../lib/integrations/policy.js";
 import { identityNamesFor } from "../../lib/integrations/identity.js";
 import { KRISP_KEEP_FROM } from "../../lib/timezone.js";
+import { MAX_DEFAULT_DUE_DAYS } from "../../lib/integrations/taskDefaults.js";
 
 export const connectionsRouter = Router();
 connectionsRouter.use(requireAuth);
@@ -43,6 +44,8 @@ connectionsRouter.get("/", async (req, res) => {
       createdAt: true,
       webhookSecretHash: true,
       apiKeyCiphertext: true,
+      defaultBucketId: true,
+      defaultDueDays: true,
       policies: {
         select: { publicationMode: true, automaticPublish: true },
         take: 1,
@@ -146,6 +149,10 @@ connectionsRouter.patch("/:id", async (req, res) => {
       publicationMode: z.enum(["review", "automatic"]).optional(),
       automaticPublish: z.boolean().optional(),
       exclusionTitleContains: z.array(z.string()).optional(),
+      /// Bucket for tasks this integration creates. Null puts them in Work.
+      defaultBucketId: z.string().uuid().nullable().optional(),
+      /// Days from the day a task is added to its deadline. Null means no deadline.
+      defaultDueDays: z.number().int().min(0).max(MAX_DEFAULT_DUE_DAYS).nullable().optional(),
     })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
@@ -157,6 +164,14 @@ connectionsRouter.patch("/:id", async (req, res) => {
     return res.status(409).json({ error: "Set legacyWriterRetired before live mode" });
   }
 
+  if (parsed.data.defaultBucketId) {
+    const bucket = await prisma.bucket.findFirst({
+      where: { id: parsed.data.defaultBucketId, userId: req.session.userId!, archivedAt: null },
+      select: { id: true },
+    });
+    if (!bucket) return res.status(400).json({ error: "That bucket is not one of yours" });
+  }
+
   const updated = await prisma.integrationConnection.update({
     where: { id: connection.id },
     data: {
@@ -166,6 +181,8 @@ connectionsRouter.patch("/:id", async (req, res) => {
       automaticIngestion: parsed.data.automaticIngestion,
       allowSharedMeetings: parsed.data.allowSharedMeetings,
       legacyWriterRetired: parsed.data.legacyWriterRetired,
+      defaultBucketId: parsed.data.defaultBucketId,
+      defaultDueDays: parsed.data.defaultDueDays,
     },
   });
 
@@ -505,6 +522,8 @@ type ConnectionRow = {
   createdAt: Date;
   webhookSecretHash?: string | null;
   apiKeyCiphertext?: string | null;
+  defaultBucketId?: string | null;
+  defaultDueDays?: number | null;
   policies?: { publicationMode: string; automaticPublish: boolean }[];
 };
 
@@ -550,5 +569,7 @@ function publicConnection(
     hasApiKey: Boolean(row.apiKeyCiphertext),
     webhookUrl: absoluteWebhookUrl(req, row.id),
     delivery,
+    defaultBucketId: row.defaultBucketId ?? null,
+    defaultDueDays: row.defaultDueDays ?? null,
   };
 }

@@ -14,6 +14,10 @@ struct MacIntegrationConnection: Decodable, Identifiable {
     let webhookUrl: String?
     let legacyWriterRetired: Bool
     let delivery: String?
+    /// Bucket for tasks this integration creates. Nil means Work.
+    let defaultBucketId: String?
+    /// Days from the day a task is added to its deadline. Nil means no deadline.
+    let defaultDueDays: Int?
 }
 
 struct MacCreatedConnection: Decodable {
@@ -157,6 +161,7 @@ struct MacMeetings: View {
                          : "New follow-ups wait in Pending at the top of the list.")
                         .font(.caption)
                         .foregroundStyle(palette.muted)
+                    MacIntegrationDefaults(connection: connection) { await load() }
                 }
 
                 HStack {
@@ -527,6 +532,106 @@ private struct DeliveryMacBody: Encodable {
 }
 private struct PauseMacBody: Encodable { let paused: Bool }
 
+/// Days out for a new task's deadline. Nil is no deadline.
+enum MacIntegrationDue {
+    struct Choice: Identifiable {
+        let days: Int?
+        let label: String
+        var id: String { label }
+    }
+
+    static let choices: [Choice] = [
+        Choice(days: nil, label: "None"),
+        Choice(days: 0, label: "Same day"),
+        Choice(days: 1, label: "Next day"),
+        Choice(days: 3, label: "In 3 days"),
+        Choice(days: 7, label: "In a week"),
+        Choice(days: 14, label: "In 2 weeks"),
+    ]
+
+    static func label(_ days: Int?) -> String {
+        if let match = choices.first(where: { $0.days == days }) { return match.label }
+        guard let days else { return "None" }
+        return "In \(days) days"
+    }
+}
+
+/// Where tasks from one integration land, and their deadline. Saved on the account.
+struct MacIntegrationDefaults: View {
+    @EnvironmentObject private var model: MacModel
+    @Environment(\.macColors) private var palette
+    let connection: MacIntegrationConnection
+    let saved: () async -> Void
+    @State private var buckets: [MacBucket] = []
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Bucket", selection: Binding(
+                get: { connection.defaultBucketId ?? "" },
+                set: { id in Task { await save(bucketId: id.isEmpty ? nil : id, dueDays: connection.defaultDueDays) } }
+            )) {
+                Text("Work").tag("")
+                ForEach(buckets.filter { $0.name.lowercased() != "work" }) { bucket in
+                    Text(bucket.name).tag(bucket.id)
+                }
+                if let id = connection.defaultBucketId, !buckets.contains(where: { $0.id == id }) {
+                    // Archived or not loaded yet. The server falls back to Work.
+                    Text(buckets.isEmpty ? "…" : "Work").tag(id)
+                }
+            }
+            Picker("Deadline", selection: Binding(
+                get: { connection.defaultDueDays ?? -1 },
+                set: { days in Task { await save(bucketId: connection.defaultBucketId, dueDays: days < 0 ? nil : days) } }
+            )) {
+                ForEach(MacIntegrationDue.choices) { choice in
+                    Text(choice.label).tag(choice.days ?? -1)
+                }
+                if let days = connection.defaultDueDays, !MacIntegrationDue.choices.contains(where: { $0.days == days }) {
+                    Text(MacIntegrationDue.label(days)).tag(days)
+                }
+            }
+            Text("New tasks from here go to this bucket. The deadline counts from the day the task is added.")
+                .font(.caption)
+                .foregroundStyle(palette.muted)
+            if let error {
+                Text(error).font(.caption).foregroundStyle(palette.danger)
+            }
+        }
+        .task {
+            let all: [MacBucket] = (try? await model.api.get("buckets")) ?? []
+            buckets = all.filter { $0.archivedAt == nil }.sorted { $0.sortOrder < $1.sortOrder }
+        }
+    }
+
+    private func save(bucketId: String?, dueDays: Int?) async {
+        do {
+            let _: MacIntegrationConnection = try await model.api.patch(
+                "integrations/\(connection.id)",
+                body: IntegrationDefaultsMacBody(defaultBucketId: bucketId, defaultDueDays: dueDays)
+            )
+            error = nil
+            await saved()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Sends both keys, with null to clear.
+private struct IntegrationDefaultsMacBody: Encodable {
+    let defaultBucketId: String?
+    let defaultDueDays: Int?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(defaultBucketId, forKey: .defaultBucketId)
+        try c.encode(defaultDueDays, forKey: .defaultDueDays)
+    }
+
+    private enum CodingKeys: String, CodingKey { case defaultBucketId, defaultDueDays }
+}
+
 private struct MacFollowUpContext: View {
     @Environment(\.macColors) private var palette
     let candidate: MacReviewCandidate
@@ -638,6 +743,7 @@ struct MailboxConnect: View {
                     Text("Always create").tag("create")
                 }
                 .pickerStyle(.segmented)
+                MacIntegrationDefaults(connection: connection) { await load() }
                 HStack {
                     Button(busy ? "Scanning…" : "Scan recent") { Task { await scan() } }
                         .disabled(busy)
