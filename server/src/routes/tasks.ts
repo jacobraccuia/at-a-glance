@@ -326,7 +326,7 @@ tasksRouter.post("/quick-capture", async (req, res) => {
 
   const createdTasks = [];
   for (let i = 0; i < rawItems.length; i++) {
-    // Default off: a bare capture lands in Later unless the caller opts into Today.
+    // A capture lands on Today unless the caller sends addToToday: false, which keeps it in Later.
     const addToToday = parsed.data.addToToday !== false;
     const requested = parsed.data.bucketId ?? undefined;
     const openBucket = requested && buckets.some((bucket) => bucket.id === requested) ? requested : undefined;

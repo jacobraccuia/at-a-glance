@@ -55,6 +55,17 @@ Setup: repo secret `ANTHROPIC_API_KEY` (or `CLAUDE_CODE_OAUTH_TOKEN`), the
 Actions setting that lets workflows create pull requests, and
 `FEEDBACK_GITHUB_TOKEN` on the server.
 
+Each Feedback pull request then runs **Feedback review**
+(`.github/workflows/feedback-review.yml`): the Checks workflow (server tests
+against Postgres, web build, iPhone and Mac builds for what changed), then a
+read-only Claude review. A script, not Claude, merges it or labels it
+`feedback: ready for you` or `feedback: needs you`, with one summary comment.
+The repo variable `FEEDBACK_AUTOMERGE` sets what may merge on its own: `off`,
+`app` (default: only ios/, macos/, docs), or `all` (server and web too, which
+deploys). Database, dependency, auth, integration and workflow changes, large
+diffs, failed checks, and anything short of a low-risk approval always wait.
+Run it by hand from Actions → Feedback review with a pull request number.
+
 ## Prerequisites
 
 - Node.js 20+
