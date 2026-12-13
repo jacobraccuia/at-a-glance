@@ -41,12 +41,15 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          # On main, check everything. Otherwise check what the branch changed from main.
+          # On main, or when this file changes, check everything.
+          # Otherwise check what the branch changed from main.
+          everything="server/ web/ ios/ macos/"
           if [ "$EVENT" = "push" ]; then
-            files="server/ web/ ios/ macos/"
+            files="$everything"
           else
             git fetch -q origin main
             files="$(git diff --name-only "$(git merge-base origin/main HEAD)" HEAD)"
+            if printf '%s\n' "$files" | grep -qx '.github/workflows/checks.yml'; then files="$everything"; fi
           fi
           echo "$files"
           has() { if printf '%s\n' "$files" | grep -qE "$1"; then echo true; else echo false; fi; }
