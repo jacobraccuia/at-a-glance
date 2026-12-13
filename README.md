@@ -60,8 +60,8 @@ Each Feedback pull request then runs **Feedback review**
 against Postgres, web build, iPhone and Mac builds for what changed), then a
 read-only Claude review. A script, not Claude, merges it or labels it
 `feedback: ready for you` or `feedback: needs you`, with one summary comment.
-The repo variable `FEEDBACK_AUTOMERGE` sets what may merge on its own: `off`
-(default), `app` (only ios/, macos/, docs), or `all` (server and web too, which
+The repo variable `FEEDBACK_AUTOMERGE` sets what may merge on its own: `off`,
+`app` (default: only ios/, macos/, docs), or `all` (server and web too, which
 deploys). Database, dependency, auth, integration and workflow changes, large
 diffs, failed checks, and anything short of a low-risk approval always wait.
 Run it by hand from Actions → Feedback review with a pull request number.

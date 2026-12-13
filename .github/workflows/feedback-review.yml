@@ -4,8 +4,8 @@
 # from the Actions tab with a pull request number.
 #
 # What merges on its own is set by the repository variable FEEDBACK_AUTOMERGE:
-#   off (or unset)  nothing merges; every pull request is labeled for you
-#   app             pull requests that only touch ios/, macos/ or docs merge
+#   off             nothing merges; every pull request is labeled for you
+#   app (default)   pull requests that only touch ios/, macos/ or docs merge
 #   all             server and web changes merge too (these deploy to Railway)
 # Whatever the setting, a pull request waits for you when a check fails, the
 # review is not a clean low-risk approval, it is large, or it touches anything
@@ -182,7 +182,7 @@ jobs:
           CHECKS: ${{ needs.checks.result }}
           REVIEW_JOB: ${{ needs.review.result }}
           REVIEW: ${{ needs.review.outputs.result }}
-          POLICY: ${{ vars.FEEDBACK_AUTOMERGE || 'off' }}
+          POLICY: ${{ vars.FEEDBACK_AUTOMERGE || 'app' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MAX_CHANGED_LINES: "400"
           # Paths that always wait for a person.
