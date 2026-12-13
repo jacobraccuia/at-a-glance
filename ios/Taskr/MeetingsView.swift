@@ -521,6 +521,7 @@ struct PendingFollowUpsSheet: View {
                     }
                 }
                 .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(palette.bg)
             .navigationTitle("Pending")
@@ -532,6 +533,7 @@ struct PendingFollowUpsSheet: View {
             }
             .task { await load() }
         }
+        .presentationBackground(palette.bg)
     }
 
     private func load() async {
