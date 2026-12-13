@@ -2,6 +2,7 @@
 # The Taskr server starts this when someone taps Build on a Feedback item.
 # Needs the repo secret ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN), and
 # Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+# When it opens a pull request, feedback-review.yml checks, reviews, and merges or flags it.
 name: Feedback build
 
 on:
@@ -104,4 +105,16 @@ jobs:
           git add -A
           git commit -m "$TITLE"
           git push origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          PR_URL="$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md")"
+          echo "$PR_URL"
+          # The Feedback review workflow reads this to find the pull request.
+          mkdir -p "$RUNNER_TEMP/feedback-pr"
+          echo "${PR_URL##*/}" > "$RUNNER_TEMP/feedback-pr/number"
+
+      - name: Hand the pull request to the Feedback review
+        uses: actions/upload-artifact@v7
+        with:
+          name: feedback-pr
+          path: ${{ runner.temp }}/feedback-pr/number
+          if-no-files-found: ignore
+          retention-days: 3

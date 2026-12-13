@@ -35,6 +35,7 @@ interface Candidate {
   startedAt?: string | null;
   provider?: string | null;
   ownerName?: string | null;
+  mine?: boolean;
   ownershipNote?: string | null;
   processingState: string;
 }
@@ -70,12 +71,11 @@ function namesMatch(a: string, b: string): boolean {
   return left === right || left.includes(right) || right.includes(left);
 }
 
-function followUpFor(candidate: Candidate): string {
+/** Nothing for your own items. A line only when it's someone else's, or someone else said it. */
+function followUpFor(candidate: Candidate): string | null {
   const who = namedPerson(candidate.ownerName);
   const said = namedPerson(candidate.evidence?.speaker);
-  if (!who) {
-    return said ? `Said by ${said}. Krisp didn't name who it's for.` : "Krisp didn't name who this is for.";
-  }
+  if (candidate.mine !== false || !who) return said ? `Said by ${said}` : null;
   const lead = `For ${who}`;
   if (said && !namesMatch(said, who)) return `${lead} · said by ${said}`;
   return lead;
@@ -288,7 +288,7 @@ export function MeetingsPage() {
             <li key={candidate.id}>
               <span>
                 <strong>{candidate.publishedPreview.title}</strong>
-                <p className="small">{followUpFor(candidate)}</p>
+                {followUpFor(candidate) ? <p className="small">{followUpFor(candidate)}</p> : null}
                 {candidate.startedAt ? (
                   <p className="muted small">
                     {(candidate.provider === "gmail" ? "Gmail" : candidate.provider === "slack" ? "Slack" : "Krisp")} · {new Date(candidate.startedAt).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
