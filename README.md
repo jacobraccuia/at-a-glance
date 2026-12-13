@@ -24,7 +24,7 @@ New follow-ups show as a pending bar. Each integration can send them to
 pending or always create them. Gmail and Slack connect the same way once
 their app secrets are set. A task can repeat. Done starts closed.
 An empty Today widget says something warm. A day you finished says you
-finished. A day with nothing on it rotates through a few hundred short lines.
+finished. A day with nothing on it rotates through a short list of plain lines, changing every 4 hours.
 Every account starts with **Main**. It can be renamed and it cannot be archived.
 Moving a task into a bucket teaches the next similar capture.
 Guest login for phone testing.

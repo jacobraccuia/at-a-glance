@@ -33,9 +33,11 @@ struct TodayProvider: TimelineProvider {
                 completion(Timeline(entries: [TodayEntry(date: start, glance: glance)], policy: .after(next)))
                 return
             }
-            // A new short line every 15 minutes while Today is clear.
-            let entries = (0..<32).map { step in
-                TodayEntry(date: start.addingTimeInterval(Double(step) * 15 * 60), glance: glance)
+            // A new line only when a ClearLines slot (a few hours) rolls over.
+            let slot = Double(ClearLines.hoursPerLine * 60 * 60)
+            let boundary = (start.timeIntervalSince1970 / slot).rounded(.down) * slot
+            let entries = (0..<4).map { step in
+                TodayEntry(date: step == 0 ? start : Date(timeIntervalSince1970: boundary + Double(step) * slot), glance: glance)
             }
             completion(Timeline(entries: entries, policy: .after(start.addingTimeInterval(8 * 60 * 60))))
         }
