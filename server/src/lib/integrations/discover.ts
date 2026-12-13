@@ -1,9 +1,6 @@
 import { prisma } from "../../db/client.js";
 import { adapterFor } from "./adapters.js";
-import { enqueueSourceJob, PIPELINE_VERSION } from "./queue.js";
-
-/** Meetings this recent are redone once when the pipeline version changes. */
-const REDO_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+import { enqueueSourceJob } from "./queue.js";
 import { onOrAfterDay } from "../timezone.js";
 
 export async function scanHistory(
@@ -70,15 +67,10 @@ export async function scanHistory(
       const job = await prisma.processingJob.findFirst({
         where: { sourceId: source.id },
         orderBy: { createdAt: "desc" },
-        select: { id: true, pipelineVersion: true },
+        select: { id: true },
       });
-      if (source.processingState === "processed") {
-        const recent = Date.now() - started.getTime() < REDO_WINDOW_MS;
-        if (recent && job && job.pipelineVersion !== PIPELINE_VERSION) {
-          await enqueueSourceJob({ connectionId, sourceId: source.id });
-        }
-        continue;
-      }
+      // A meeting that was already read is never read again by a scan.
+      if (source.processingState === "processed") continue;
       if (!job) await enqueueSourceJob({ connectionId, sourceId: source.id });
     }
     if (!result.nextCursor) break;
