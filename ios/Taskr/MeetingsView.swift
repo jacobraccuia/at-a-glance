@@ -281,8 +281,7 @@ struct MeetingsView: View {
 
     private func actionButton(_ title: String, run: @escaping () async -> Void) -> some View {
         Button(title) { Task { await run() } }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.accent)
+            .buttonStyle(AccentButtonStyle())
     }
 
     private func statusLine(for connection: IntegrationConnection) -> String {
@@ -521,6 +520,7 @@ struct PendingFollowUpsSheet: View {
                     }
                 }
                 .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(palette.bg)
             .navigationTitle("Pending")
@@ -532,6 +532,7 @@ struct PendingFollowUpsSheet: View {
             }
             .task { await load() }
         }
+        .presentationBackground(palette.bg)
     }
 
     private func load() async {
@@ -571,15 +572,17 @@ private struct FollowUpContext: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(followUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.ink)
+            if let line = followUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me) {
+                Text(line)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.ink)
+            }
             if let source = PendingSource.label(candidate.provider) {
                 Text(pendingWhen(source, candidate.startedAt))
                     .font(.caption)
                     .foregroundStyle(palette.muted)
             }
-            let people = namedPeople(candidate.evidence?.people ?? [])
+            let people = namedPeople(candidate.evidence?.people ?? []).filter { person in !(me.map { namesMatch(person, $0) } ?? false) }
             if !people.isEmpty {
                 Text("With \(people.joined(separator: ", "))")
                     .font(.caption)
@@ -615,15 +618,15 @@ private func namedPerson(_ raw: String?) -> String? {
     return trimmed
 }
 
-private func followUpFor(owner: String?, speaker: String?, me: String?) -> String {
+/// Nothing for your own items. A line only when it's someone else's, or someone else said it.
+private func followUpFor(owner: String?, speaker: String?, me: String?) -> String? {
+    let isMe: (String) -> Bool = { name in me.map { namesMatch(name, $0) } ?? false }
     let who = namedPerson(owner)
-    let said = namedPerson(speaker)
-    guard let who else {
-        if let said { return "Said by \(said). Krisp didn't name who it's for." }
-        return "Krisp didn't name who this is for."
+    let said = namedPerson(speaker).flatMap { isMe($0) ? nil : $0 }
+    guard let who, !isMe(who) else {
+        return said.map { "Said by \($0)" }
     }
-    let mine = me.map { namesMatch(who, $0) } ?? false
-    let lead = mine ? "For you" : "For \(who)"
+    let lead = "For \(who)"
     if let said, !namesMatch(said, who) {
         return "\(lead) · said by \(said)"
     }
@@ -709,8 +712,7 @@ struct InboxConnect: View {
                     }
                     .pickerStyle(.segmented)
                     Button(busy ? "Scanning…" : "Scan recent") { Task { await scan() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
+                        .buttonStyle(AccentButtonStyle())
                         .disabled(busy)
                     if let note {
                         Text(note).font(.subheadline).foregroundStyle(palette.success)
@@ -719,8 +721,7 @@ struct InboxConnect: View {
                         .frame(maxWidth: .infinity)
                 } else {
                     Button(busy ? "Opening…" : "Connect \(title)") { Task { await connect() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
+                        .buttonStyle(AccentButtonStyle())
                         .disabled(busy)
                 }
             }

@@ -3,7 +3,7 @@ import { adapterFor } from "./adapters.js";
 import { usableSecret } from "./mail/token.js";
 import { KrispApiError } from "./krisp/client.js";
 import { estimateExtractionUsd, extractCandidates, quoteInSource } from "./extraction.js";
-import { decidePublication, resolvePolicy, parseExclusionRules, isUsersAction } from "./policy.js";
+import { decidePublication, resolvePolicy, parseExclusionRules, isUsersAction, isMe } from "./policy.js";
 import { identityNamesFor } from "./identity.js";
 import { createNotice, publishCandidateToTask } from "./publish.js";
 import { backoffMs, claimNextJob, finishJob, scheduleRetry } from "./queue.js";
@@ -293,7 +293,7 @@ async function processJob(job: Claimed) {
         jobId: job.id,
         draft,
         preview,
-        people: meetingPeople(content.speakers),
+        people: meetingPeople(content.speakers, identityNames),
       });
 
       if (
@@ -391,12 +391,13 @@ async function processJob(job: Claimed) {
   }
 }
 
-export function meetingPeople(speakers: Record<string, string>): string[] {
+export function meetingPeople(speakers: Record<string, string>, identityNames: string[] = []): string[] {
   const seen = new Set<string>();
   const names: string[] = [];
   for (const raw of Object.values(speakers)) {
     const name = raw.replace(/\{\{|\}\}/g, "").trim();
     if (!name || /^speaker\s*\d+$/i.test(name)) continue;
+    if (isMe(name, identityNames)) continue;
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

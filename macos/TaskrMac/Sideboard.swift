@@ -71,8 +71,7 @@ private struct LoginPane: View {
                 Button(busy ? "Signing in…" : (mode == "login" ? "Log in" : "Create account")) {
                     Task { await submit() }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
+                .buttonStyle(MacAccentButtonStyle())
                 .disabled(busy || email.isEmpty || password.isEmpty)
                 GoogleSignInButton(busy: busy) {
                     Task { await google() }
