@@ -281,8 +281,7 @@ struct MeetingsView: View {
 
     private func actionButton(_ title: String, run: @escaping () async -> Void) -> some View {
         Button(title) { Task { await run() } }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.accent)
+            .buttonStyle(AccentButtonStyle())
     }
 
     private func statusLine(for connection: IntegrationConnection) -> String {
@@ -713,8 +712,7 @@ struct InboxConnect: View {
                     }
                     .pickerStyle(.segmented)
                     Button(busy ? "Scanning…" : "Scan recent") { Task { await scan() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
+                        .buttonStyle(AccentButtonStyle())
                         .disabled(busy)
                     if let note {
                         Text(note).font(.subheadline).foregroundStyle(palette.success)
@@ -723,8 +721,7 @@ struct InboxConnect: View {
                         .frame(maxWidth: .infinity)
                 } else {
                     Button(busy ? "Opening…" : "Connect \(title)") { Task { await connect() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
+                        .buttonStyle(AccentButtonStyle())
                         .disabled(busy)
                 }
             }
