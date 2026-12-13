@@ -534,14 +534,16 @@ private struct MacFollowUpContext: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(macFollowUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me))
-                .font(.subheadline.weight(.semibold))
+            if let line = macFollowUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me) {
+                Text(line)
+                    .font(.subheadline.weight(.semibold))
+            }
             if let source = macSource(candidate.provider) {
                 Text(macPendingWhen(source, candidate.startedAt))
                     .font(.caption)
                     .foregroundStyle(palette.muted)
             }
-            let people = macNamedPeople(candidate.evidence?.people ?? [])
+            let people = macNamedPeople(candidate.evidence?.people ?? []).filter { person in !(me.map { macNamesMatch(person, $0) } ?? false) }
             if !people.isEmpty {
                 Text("With \(people.joined(separator: ", "))")
                     .font(.caption)
@@ -576,15 +578,15 @@ private func macNamedPerson(_ raw: String?) -> String? {
     return trimmed
 }
 
-private func macFollowUpFor(owner: String?, speaker: String?, me: String?) -> String {
+/// Nothing for your own items. A line only when it's someone else's, or someone else said it.
+private func macFollowUpFor(owner: String?, speaker: String?, me: String?) -> String? {
+    let isMe: (String) -> Bool = { name in me.map { macNamesMatch(name, $0) } ?? false }
     let who = macNamedPerson(owner)
-    let said = macNamedPerson(speaker)
-    guard let who else {
-        if let said { return "Said by \(said). Krisp didn't name who it's for." }
-        return "Krisp didn't name who this is for."
+    let said = macNamedPerson(speaker).flatMap { isMe($0) ? nil : $0 }
+    guard let who, !isMe(who) else {
+        return said.map { "Said by \($0)" }
     }
-    let mine = me.map { macNamesMatch(who, $0) } ?? false
-    let lead = mine ? "For you" : "For \(who)"
+    let lead = "For \(who)"
     if let said, !macNamesMatch(said, who) {
         return "\(lead) · said by \(said)"
     }

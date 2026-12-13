@@ -13,7 +13,7 @@ import { usableSecret } from "../../lib/integrations/mail/token.js";
 import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
 import { scanHistory } from "../../lib/integrations/discover.js";
 import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
-import { isUsersAction } from "../../lib/integrations/policy.js";
+import { evidenceForViewer, isMe, isUsersAction } from "../../lib/integrations/policy.js";
 import { identityNamesFor } from "../../lib/integrations/identity.js";
 import { KRISP_KEEP_FROM } from "../../lib/timezone.js";
 
@@ -270,6 +270,7 @@ connectionsRouter.get("/candidates", async (req, res) => {
   const out = [];
   for (const row of visible) {
     const evidenceAllowed = await canReadEvidence(userId, row.sourceId);
+    const evidence = evidenceAllowed ? evidenceForViewer(row.evidence, names) : null;
     out.push({
       id: row.id,
       group: row.group,
@@ -285,11 +286,13 @@ connectionsRouter.get("/candidates", async (req, res) => {
       provider: row.source.connection.provider,
       startedAt: row.source.startedAt,
       ownerName: row.ownerName,
+      // Yours when it names you or names no one. Clients skip "For you" on these.
+      mine: !cleanOwner(row) || isMe(cleanOwner(row), names),
       ownershipNote: row.ownershipNote,
-      speaker: evidenceAllowed ? speakerOf(row.evidence) : null,
-      people: evidenceAllowed ? peopleOf(row.evidence) : [],
+      speaker: evidence ? speakerOf(evidence) : null,
+      people: evidence ? peopleOf(evidence) : [],
       processingState: row.source.processingState,
-      evidence: evidenceAllowed ? row.evidence : null,
+      evidence,
       legacyExternalId: row.legacyExternalId,
     });
   }
@@ -504,6 +507,10 @@ type ConnectionRow = {
   apiKeyCiphertext?: string | null;
   policies?: { publicationMode: string; automaticPublish: boolean }[];
 };
+
+function cleanOwner(row: { personalOwner: string | null; ownerName: string | null }): string | null {
+  return row.personalOwner?.trim() || row.ownerName?.trim() || null;
+}
 
 function speakerOf(evidence: unknown): string | null {
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return null;

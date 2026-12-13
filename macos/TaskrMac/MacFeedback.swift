@@ -6,6 +6,10 @@ struct MacFeedbackItem: Codable, Identifiable {
     var status: String
     var prUrl: String?
     var detail: String?
+    /// The server's line for where this stands, such as "PR #21 needs you" or "Merged Dec 12 (PR #21)".
+    var statusText: String?
+    /// accent, attention, success, danger, or muted.
+    var tone: String?
 }
 
 struct MacFeedback: View {
@@ -54,9 +58,9 @@ struct MacFeedback: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.text)
                                     .foregroundStyle(palette.ink)
-                                Text(stateLabel(item.status))
+                                Text(item.statusText ?? stateLabel(item.status))
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(stateColor(item.status))
+                                    .foregroundStyle(stateColor(item))
                                 if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
                                     Text(detail).font(.caption)
                                         .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
@@ -124,8 +128,16 @@ struct MacFeedback: View {
         }
     }
 
-    private func stateColor(_ status: String) -> Color {
-        switch status {
+    private func stateColor(_ item: MacFeedbackItem) -> Color {
+        switch item.tone ?? "" {
+        case "accent": return palette.accent
+        case "attention": return .orange
+        case "success": return palette.success
+        case "danger": return palette.danger
+        case "muted": return palette.muted
+        default: break
+        }
+        switch item.status {
         case "queued", "running", "ready": return palette.accent
         case "merged": return palette.success
         case "failed": return palette.danger

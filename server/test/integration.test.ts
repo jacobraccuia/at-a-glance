@@ -114,7 +114,7 @@ describe("Phase 1 core flows", () => {
   });
 
   it("quick-capture creates a task with status captured and no fabricated fields", async () => {
-    const res = await agent.post("/api/tasks/quick-capture").send({ text: "drop off the package this week" });
+    const res = await agent.post("/api/tasks/quick-capture").send({ text: "drop off the package this week", addToToday: false });
     expect(res.status).toBe(201);
     expect(res.body).toHaveLength(1);
     expect(res.body[0].status).toBe("captured");
@@ -158,6 +158,7 @@ describe("Phase 1 core flows", () => {
     // when OPENAI_API_KEY is unset (as in this test environment).
     const res = await agent.post("/api/tasks/quick-capture").send({
       text: "call the vet\n\npay the electric bill\nreturn library books",
+      addToToday: false,
     });
     expect(res.status).toBe(201);
     expect(res.body).toHaveLength(3);
@@ -296,7 +297,7 @@ describe("Phase 1 core flows", () => {
     try {
       const res = await agent
         .post("/api/tasks/quick-capture")
-        .send({ text: "call mom, pay rent by thursday, and email John about the proposal (20 min)" });
+        .send({ text: "call mom, pay rent by thursday, and email John about the proposal (20 min)", addToToday: false });
       expect(res.status).toBe(201);
       expect(res.body).toHaveLength(3);
       expect(res.body.map((t: { title: string }) => t.title)).toEqual([

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { decidePublication, isUsersAction } from "../src/lib/integrations/policy.js";
+import { decidePublication, evidenceForViewer, isMe, isUsersAction } from "../src/lib/integrations/policy.js";
+import { meetingPeople } from "../src/lib/integrations/worker.js";
 import { quoteInSource } from "../src/lib/integrations/extraction.js";
 import { parseKrispWebhook } from "../src/lib/integrations/krisp/webhook.js";
 import sample from "./fixtures/krisp-webhook-sample.json";
@@ -101,6 +102,20 @@ describe("publication policy", () => {
     expect(isUsersAction({ title: "Send the Q1 deck", personalOwner: "Alex Kim", group: "my_actions" }, names)).toBe(false);
     expect(isUsersAction({ title: "Send the Q1 deck", group: "waiting" }, names)).toBe(false);
     expect(isUsersAction({ title: "Send the Q1 deck", group: "my_actions" }, [])).toBe(true);
+  });
+
+  it("leaves you out of the people and speaker on your own items", () => {
+    const names = ["Jacob Raccuia"];
+    expect(isMe("{{Jacob Raccuia}}", names)).toBe(true);
+    expect(isMe("Jacob", names)).toBe(true);
+    expect(isMe("Alex Kim", names)).toBe(false);
+    expect(meetingPeople({ "1": "Jacob Raccuia", "2": "Alex Kim", "3": "Speaker 3" }, names)).toEqual(["Alex Kim"]);
+    expect(evidenceForViewer({ quote: "q", speaker: "Jacob Raccuia", people: ["Jacob Raccuia", "Alex Kim"] }, names)).toEqual({
+      quote: "q",
+      speaker: null,
+      people: ["Alex Kim"],
+    });
+    expect(evidenceForViewer({ speaker: "Alex Kim", people: [] }, names)).toEqual({ speaker: "Alex Kim", people: [] });
   });
 
   it("requires evidence quotes to appear in the source", () => {

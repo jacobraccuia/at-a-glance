@@ -224,3 +224,24 @@ export function isUsersAction(
   if (owners.length === 0 || names.length === 0) return true;
   return owners.some((owner) => names.some((name) => personMatches(owner, name)));
 }
+
+/** True when this name is one of yours. */
+export function isMe(name: string | null | undefined, identityNames: string[]): boolean {
+  const cleaned = cleanPersonName(name);
+  if (!cleaned) return false;
+  return identityNames.some((identity) => {
+    const mine = cleanPersonName(identity);
+    return Boolean(mine && personMatches(cleaned, mine));
+  });
+}
+
+/** Evidence as shown to you: you are not listed among the people in your own meeting. */
+export function evidenceForViewer(evidence: unknown, identityNames: string[]): unknown {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return evidence;
+  const copy = { ...(evidence as Record<string, unknown>) };
+  if (Array.isArray(copy.people)) {
+    copy.people = copy.people.filter((name) => typeof name === "string" && !isMe(name, identityNames));
+  }
+  if (typeof copy.speaker === "string" && isMe(copy.speaker, identityNames)) copy.speaker = null;
+  return copy;
+}

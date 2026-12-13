@@ -4,7 +4,7 @@ import type { ProcessingState } from "@prisma/client";
 
 // v2: owner filter no longer drops items with no owner named. Processed meetings are not redone.
 export const PIPELINE_VERSION = "integrations-v2";
-export const PROMPT_VERSION = "extract-v1";
+export const PROMPT_VERSION = "extract-v2";
 const LEASE_MS = 5 * 60 * 1000;
 
 export async function enqueueSourceJob(input: {
