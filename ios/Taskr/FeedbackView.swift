@@ -39,40 +39,26 @@ struct FeedbackView: View {
             Section {
                 TextField("Something Taskr should do", text: $draft, axis: .vertical)
                     .lineLimit(2...4)
-                Button(sending ? "Adding…" : "Add") { Task { await save() } }
-                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button { Task { await save() } } label: {
+                    Text(sending ? "Adding…" : "Add").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(palette.danger)
                 }
             }
-            Section(items.isEmpty ? "" : "Your feedback") {
-                if items.isEmpty {
+            if items.isEmpty {
+                Section {
                     Text(loaded ? "Nothing yet." : "Loading…").foregroundStyle(palette.muted)
                 }
-                ForEach(items) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.text)
-                            Text(item.statusText ?? stateLabel(item.status))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(stateColor(item))
-                            if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
-                                Text(detail).font(.footnote)
-                                    .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        rowAction(item)
-                    }
-                    .padding(.vertical, 2)
-                    .swipeActions(edge: .trailing) {
-                        if !isBuilding(item) {
-                            Button(role: .destructive) { Task { await remove(item) } } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
-                    }
-                }
+            }
+            if !openItems.isEmpty {
+                Section("Open") { ForEach(openItems) { row($0) } }
+            }
+            if !doneItems.isEmpty {
+                Section("Closed") { ForEach(doneItems) { row($0) } }
             }
         }
         .navigationTitle("Feedback")
@@ -81,21 +67,57 @@ struct FeedbackView: View {
         .task { await watch() }
     }
 
+    private func isDone(_ item: FeedbackItem) -> Bool {
+        item.status == "merged" || item.status == "closed"
+    }
+
+    private var openItems: [FeedbackItem] { items.filter { !isDone($0) } }
+    private var doneItems: [FeedbackItem] { items.filter { isDone($0) } }
+
+    private func row(_ item: FeedbackItem) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.text)
+                Text(item.statusText ?? stateLabel(item.status))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(stateColor(item))
+                if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
+                    Text(detail).font(.footnote)
+                        .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            rowAction(item)
+        }
+        .padding(.vertical, 2)
+        .swipeActions(edge: .trailing) {
+            if !isBuilding(item) {
+                Button(role: .destructive) { Task { await remove(item) } } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func rowAction(_ item: FeedbackItem) -> some View {
         switch item.status {
         case "ready", "merged", "closed":
             if let raw = item.prUrl, let url = URL(string: raw) {
-                Link("Open", destination: url)
+                Link(destination: url) { Text("Open") }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
         case "queued", "running":
             ProgressView()
         case "failed":
             Button("Again") { Task { await start(item) } }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
         default:
             Button("Build") { Task { await start(item) } }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
         }
     }
 
