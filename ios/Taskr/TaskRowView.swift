@@ -17,6 +17,10 @@ struct TaskRowView: View {
     @State private var fading = false
     @State private var stamp: String?
     @State private var dragX: CGFloat = 0
+    /// Set the instant undo is tapped, so the check clears before the server answers.
+    @State private var reopened = false
+
+    private var isDone: Bool { task.status == .completed && !reopened }
 
     /// A short sideways pull archives. The long pull deletes. Scroll still wins.
     private let archiveAt: CGFloat = 100
@@ -148,21 +152,21 @@ struct TaskRowView: View {
                 Button {
                     Task { await toggle() }
                 } label: {
-                    Image(systemName: task.status == .completed || poof ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: isDone || poof ? "checkmark.circle.fill" : "circle")
                         .font(.title2)
-                        .foregroundStyle(task.status == .completed || poof ? palette.success : palette.muted)
+                        .foregroundStyle(isDone || poof ? palette.success : palette.muted)
                         .frame(width: 32, height: 32)
                         .scaleEffect(poof ? 1.15 : 1)
                 }
-                .accessibilityLabel(task.status == .completed ? "Mark not done" : "Mark done")
+                .accessibilityLabel(isDone ? "Mark not done" : "Mark done")
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title)
                     .lineLimit(4)
                     .truncationMode(.tail)
-                    .strikethrough(task.status == .completed || stamp != nil, color: palette.muted.opacity(0.45))
-                    .foregroundStyle(task.status == .completed || stamp != nil ? palette.ink.opacity(0.82) : palette.ink)
+                    .strikethrough(isDone || stamp != nil, color: palette.muted.opacity(0.45))
+                    .foregroundStyle(isDone || stamp != nil ? palette.ink.opacity(0.82) : palette.ink)
                 if let stamp {
                     Text(stamp)
                         .font(.caption.weight(.bold))
@@ -303,10 +307,10 @@ struct TaskRowView: View {
         stamp = label
         if label == "Done" { poof = true }
         async let save: () = work()
-        let hold: UInt64 = label == "Done" ? 400_000_000 : 380_000_000
+        let hold: UInt64 = 180_000_000
         try? await Task.sleep(nanoseconds: hold)
-        withAnimation(.easeOut(duration: 0.32)) { fading = true }
-        try? await Task.sleep(nanoseconds: 450_000_000)
+        withAnimation(.easeOut(duration: 0.2)) { fading = true }
+        try? await Task.sleep(nanoseconds: 220_000_000)
         await save
         onClear()
         await onChange()
@@ -314,7 +318,8 @@ struct TaskRowView: View {
 
     private func toggle() async {
         guard !task.id.hasPrefix("local-") else { return }
-        if task.status == .completed {
+        if isDone {
+            reopened = true
             try? await model.api.postVoid("tasks/\(task.id)/undo")
             await onChange()
             return
@@ -571,9 +576,9 @@ struct OccurrenceRowView: View {
         poof = true
         onClear()
         async let save: () = completeOccurrence()
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        withAnimation(.easeOut(duration: 0.32)) { fading = true }
-        try? await Task.sleep(nanoseconds: 450_000_000)
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        withAnimation(.easeOut(duration: 0.2)) { fading = true }
+        try? await Task.sleep(nanoseconds: 220_000_000)
         await save
         await onChange()
         await TaskActivity.stop(taskId: occurrence.taskId)
