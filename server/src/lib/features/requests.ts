@@ -8,6 +8,7 @@ const GITHUB_API = "https://api.github.com";
 /** The workflow in .github/workflows that runs Claude Code and opens the pull request. */
 const WORKFLOW = "feedback-build.yml";
 const NOT_SET = "Saved. The builder starts when FEEDBACK_GITHUB_TOKEN is set on the server.";
+const SUGGESTION_ONLY = "Saved as a suggestion. Only approved accounts can build.";
 
 export function looksLikeFeatureRequest(title: string, notes?: string | null): boolean {
   return /\bfeature request\b/i.test(`${title}\n${notes ?? ""}`);
@@ -35,6 +36,24 @@ function githubToken(): string | null {
 
 export function builderConfigured(): boolean {
   return Boolean(githubToken());
+}
+
+/** Emails allowed to start a build, from FEEDBACK_BUILDERS (comma separated). Empty means nobody. */
+function approvedBuilders(): Set<string> {
+  return new Set(
+    (process.env.FEEDBACK_BUILDERS ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+/** True when this account may start a Claude build. Everyone else can still leave suggestions. */
+export async function canBuild(userId: string): Promise<boolean> {
+  const builders = approvedBuilders();
+  if (builders.size === 0) return false;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+  return Boolean(user && builders.has(user.email.toLowerCase()));
 }
 
 /** If this task sits in Feature requests, record it and start one Claude build. */
@@ -92,6 +111,15 @@ export async function startFeedback(userId: string, id: string) {
   });
   if (!row) return null;
   const title = row.title || row.task?.title || "Feature request";
+  if (!(await canBuild(userId))) {
+    if (row.status !== "stored" || row.detail === SUGGESTION_ONLY) return present(row);
+    const suggestion = await prisma.featureRequest.update({
+      where: { id: row.id },
+      data: { detail: SUGGESTION_ONLY },
+      include: { task: { select: { title: true, notes: true } } },
+    });
+    return present(suggestion);
+  }
   if (!builderConfigured()) {
     if (row.status === "queued" || row.status === "running") return present(row);
     const waiting = await prisma.featureRequest.update({
@@ -230,6 +258,12 @@ export async function fileFeatureTask(userId: string, taskId: string) {
       // Another save of the same task created it first.
       return null;
     }
+  }
+  if (!(await canBuild(userId))) {
+    return prisma.featureRequest.update({
+      where: { id: row.id },
+      data: { status: "stored", detail: SUGGESTION_ONLY },
+    });
   }
   if (!builderConfigured()) {
     return prisma.featureRequest.update({
