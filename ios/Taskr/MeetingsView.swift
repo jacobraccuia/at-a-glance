@@ -15,6 +15,10 @@ struct IntegrationConnection: Decodable, Identifiable {
     let legacyWriterRetired: Bool
     /// "create" adds the task. Anything else waits in Pending.
     let delivery: String?
+    /// Bucket for tasks this integration creates. Nil means Work.
+    let defaultBucketId: String?
+    /// Days from the day a task is added to its deadline. Nil means no deadline.
+    let defaultDueDays: Int?
 }
 
 struct CreatedConnection: Decodable {
@@ -160,6 +164,7 @@ struct MeetingsView: View {
                                  : "New follow-ups wait in Pending at the top of your list.")
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
+                            IntegrationDefaults(connection: connection) { await load() }
                         }
                         if draftingArmed {
                             Toggle("Draft new meetings", isOn: Binding(
@@ -281,8 +286,7 @@ struct MeetingsView: View {
 
     private func actionButton(_ title: String, run: @escaping () async -> Void) -> some View {
         Button(title) { Task { await run() } }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.accent)
+            .buttonStyle(AccentButtonStyle())
     }
 
     private func statusLine(for connection: IntegrationConnection) -> String {
@@ -684,6 +688,116 @@ private struct DeliveryBody: Encodable {
 }
 private struct PauseBody: Encodable { let paused: Bool }
 
+/// Days out for a new task's deadline. Nil is no deadline.
+enum IntegrationDue {
+    struct Choice: Identifiable {
+        let days: Int?
+        let label: String
+        var id: String { label }
+    }
+
+    static let choices: [Choice] = [
+        Choice(days: nil, label: "None"),
+        Choice(days: 0, label: "Same day"),
+        Choice(days: 1, label: "Next day"),
+        Choice(days: 3, label: "In 3 days"),
+        Choice(days: 7, label: "In a week"),
+        Choice(days: 14, label: "In 2 weeks"),
+    ]
+
+    static func label(_ days: Int?) -> String {
+        if let match = choices.first(where: { $0.days == days }) { return match.label }
+        guard let days else { return "None" }
+        return "In \(days) days"
+    }
+}
+
+/// Where tasks from one integration land, and their deadline. Saved on the account.
+struct IntegrationDefaults: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.palette) private var palette
+    let connection: IntegrationConnection
+    let saved: () async -> Void
+    @State private var buckets: [Bucket] = []
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Bucket")
+                Spacer()
+                Picker("Bucket", selection: Binding(
+                    get: { connection.defaultBucketId ?? "" },
+                    set: { id in Task { await save(bucketId: id.isEmpty ? nil : id, dueDays: connection.defaultDueDays) } }
+                )) {
+                    Text("Work").tag("")
+                    ForEach(buckets.filter { $0.name.lowercased() != "work" }) { bucket in
+                        Text(bucket.name).tag(bucket.id)
+                    }
+                    if let id = connection.defaultBucketId, !buckets.contains(where: { $0.id == id }) {
+                        // Archived or not loaded yet. The server falls back to Work.
+                        Text(buckets.isEmpty ? "…" : "Work").tag(id)
+                    }
+                }
+                .labelsHidden()
+            }
+            HStack {
+                Text("Deadline")
+                Spacer()
+                Picker("Deadline", selection: Binding(
+                    get: { connection.defaultDueDays ?? -1 },
+                    set: { days in Task { await save(bucketId: connection.defaultBucketId, dueDays: days < 0 ? nil : days) } }
+                )) {
+                    ForEach(IntegrationDue.choices) { choice in
+                        Text(choice.label).tag(choice.days ?? -1)
+                    }
+                    if let days = connection.defaultDueDays, !IntegrationDue.choices.contains(where: { $0.days == days }) {
+                        Text(IntegrationDue.label(days)).tag(days)
+                    }
+                }
+                .labelsHidden()
+            }
+            Text("New tasks from here go to this bucket. The deadline counts from the day the task is added.")
+                .font(.caption)
+                .foregroundStyle(palette.muted)
+            if let error {
+                Text(error).font(.caption).foregroundStyle(palette.danger)
+            }
+        }
+        .task {
+            let all: [Bucket] = (try? await model.api.get("buckets")) ?? []
+            buckets = all.filter { $0.archivedAt == nil }.sorted { $0.sortOrder < $1.sortOrder }
+        }
+    }
+
+    private func save(bucketId: String?, dueDays: Int?) async {
+        do {
+            let _: IntegrationConnection = try await model.api.patch(
+                "integrations/\(connection.id)",
+                body: IntegrationDefaultsBody(defaultBucketId: bucketId, defaultDueDays: dueDays)
+            )
+            error = nil
+            await saved()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Sends both keys, with null to clear.
+private struct IntegrationDefaultsBody: Encodable {
+    let defaultBucketId: String?
+    let defaultDueDays: Int?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(defaultBucketId, forKey: .defaultBucketId)
+        try c.encode(defaultDueDays, forKey: .defaultDueDays)
+    }
+
+    private enum CodingKeys: String, CodingKey { case defaultBucketId, defaultDueDays }
+}
+
 struct InboxConnect: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.palette) private var palette
@@ -712,9 +826,9 @@ struct InboxConnect: View {
                         Text("Always create").tag("create")
                     }
                     .pickerStyle(.segmented)
+                    IntegrationDefaults(connection: connection) { await load() }
                     Button(busy ? "Scanning…" : "Scan recent") { Task { await scan() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
+                        .buttonStyle(AccentButtonStyle())
                         .disabled(busy)
                     if let note {
                         Text(note).font(.subheadline).foregroundStyle(palette.success)
@@ -723,8 +837,7 @@ struct InboxConnect: View {
                         .frame(maxWidth: .infinity)
                 } else {
                     Button(busy ? "Opening…" : "Connect \(title)") { Task { await connect() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
+                        .buttonStyle(AccentButtonStyle())
                         .disabled(busy)
                 }
             }

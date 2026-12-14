@@ -20,7 +20,7 @@ afterAll(async () => {
 });
 
 describe("Krisp scan", () => {
-  it("waits for a start time, recovers a wrongly excluded meeting, and redoes recent old-pipeline meetings once", async () => {
+  it("waits for a start time, recovers a wrongly excluded meeting, and never rescans processed meetings", async () => {
     const user = await prisma.user.create({
       data: { email, passwordHash: "x", displayName: "Scanner", preferences: { create: { timezone: "America/Los_Angeles" } } },
     });
@@ -38,7 +38,7 @@ describe("Krisp scan", () => {
     const stuck = await prisma.sourceRecord.create({
       data: { connectionId: connection.id, providerObjectId: "m_stuck", processingState: "excluded", exclusionState: "before_dec_1" },
     });
-    // 3. A recent meeting processed by the old pipeline is redone; an old one is not.
+    // 3. Meetings already processed are never queued again, even by an older pipeline.
     const recent = await prisma.sourceRecord.create({
       data: { connectionId: connection.id, providerObjectId: "m_recent", processingState: "processed", startedAt: new Date(now) },
     });
@@ -65,13 +65,13 @@ describe("Krisp scan", () => {
       where: { connectionId: connection.id, pipelineVersion: PIPELINE_VERSION, state: "queued" },
       include: { source: true },
     });
-    expect(queued.map((job) => job.source.providerObjectId).sort()).toEqual(["m_live", "m_recent", "m_stuck"]);
+    expect(queued.map((job) => job.source.providerObjectId).sort()).toEqual(["m_live", "m_stuck"]);
     const fixed = await prisma.sourceRecord.findUniqueOrThrow({ where: { id: stuck.id } });
     expect(fixed.processingState).toBe("queued");
     expect(fixed.exclusionState).toBeNull();
 
     // Scanning again does not queue a second copy.
     await scanHistory("krisp", connection.id, "key", undefined, "America/Los_Angeles", 1);
-    expect(await prisma.processingJob.count({ where: { connectionId: connection.id, state: "queued" } })).toBe(3);
+    expect(await prisma.processingJob.count({ where: { connectionId: connection.id, state: "queued" } })).toBe(2);
   });
 });

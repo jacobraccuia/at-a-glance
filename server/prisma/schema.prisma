@@ -91,6 +91,8 @@ model UserPreferences {
   hideWork     Boolean  @default(false)
   hideFinished Boolean  @default(false)
   winMinutes   Int      @default(30)
+  /// True to start the Claude build as soon as a feedback item is saved.
+  autoBuildFeedback Boolean @default(false)
   /// True after a device has saved these board settings onto the account.
   boardSet     Boolean  @default(false)
   createdAt    DateTime @default(now())
@@ -113,6 +115,7 @@ model Bucket {
 
   tasks   Task[]
   lessons BucketLesson[]
+  integrationDefaults IntegrationConnection[]
 
   @@index([userId])
 }
@@ -264,6 +267,11 @@ model FeatureRequest {
   runId     String?
   prUrl     String?
   detail    String?
+  /// While the pull request is open: checking | ready_for_you | needs_you (from its feedback: label).
+  /// Once merged: automatic when the review merged it on its own.
+  review    String?
+  /// When the pull request merged or closed.
+  resolvedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -490,6 +498,11 @@ model IntegrationConnection {
   processingEnabled    Boolean        @default(false)
   automaticIngestion   Boolean        @default(false)
   allowSharedMeetings  Boolean        @default(false)
+  /// Bucket for tasks this integration creates. Null means Work.
+  defaultBucketId      String?
+  defaultBucket        Bucket?        @relation(fields: [defaultBucketId], references: [id], onDelete: SetNull)
+  /// Deadline for tasks this integration creates, in days after the day it is added. Null means none.
+  defaultDueDays       Int?
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
+import type { Bucket } from "../api/types";
 
 interface Connection {
   id: string;
@@ -15,6 +16,67 @@ interface Connection {
   lastEventAt?: string | null;
   lastSuccessAt?: string | null;
   legacyWriterRetired: boolean;
+  /** Bucket for tasks this integration creates. Null means Work. */
+  defaultBucketId?: string | null;
+  /** Days from the day a task is added to its deadline. Null means no deadline. */
+  defaultDueDays?: number | null;
+}
+
+const DUE_CHOICES: { days: number | null; label: string }[] = [
+  { days: null, label: "None" },
+  { days: 0, label: "Same day" },
+  { days: 1, label: "Next day" },
+  { days: 3, label: "In 3 days" },
+  { days: 7, label: "In a week" },
+  { days: 14, label: "In 2 weeks" },
+];
+
+const PROVIDER_LABEL: Record<string, string> = { krisp: "Krisp", gmail: "Gmail", slack: "Slack" };
+
+/** Where tasks from one integration land, and their deadline. */
+function IntegrationDefaults({
+  connection,
+  buckets,
+  onChange,
+}: {
+  connection: Connection;
+  buckets: Bucket[];
+  onChange: (data: { defaultBucketId?: string | null; defaultDueDays?: number | null }) => void;
+}) {
+  const others = buckets.filter((b) => b.name.trim().toLowerCase() !== "work");
+  const bucketId = connection.defaultBucketId && others.some((b) => b.id === connection.defaultBucketId) ? connection.defaultBucketId : "";
+  const due = connection.defaultDueDays ?? null;
+  const custom = due !== null && !DUE_CHOICES.some((c) => c.days === due);
+  return (
+    <div className="task-details-fields">
+      <label>
+        Bucket
+        <select value={bucketId} onChange={(e) => onChange({ defaultBucketId: e.target.value || null })}>
+          <option value="">Work</option>
+          {others.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Deadline
+        <select
+          value={due === null ? "" : String(due)}
+          onChange={(e) => onChange({ defaultDueDays: e.target.value === "" ? null : Number(e.target.value) })}
+        >
+          {DUE_CHOICES.map((c) => (
+            <option key={c.label} value={c.days === null ? "" : String(c.days)}>
+              {c.label}
+            </option>
+          ))}
+          {custom && <option value={String(due)}>In {due} days</option>}
+        </select>
+      </label>
+      <p className="muted small">New tasks from here go to this bucket. The deadline counts from the day the task is added.</p>
+    </div>
+  );
 }
 
 interface CreateConnection {
@@ -99,6 +161,8 @@ function statusLine(krisp: Connection): string {
 
 export function MeetingsPage() {
   const [connections, setConnections] = useState<Connection[]>([]);
+  const [inboxes, setInboxes] = useState<Connection[]>([]);
+  const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [secretOnce, setSecretOnce] = useState<CreateConnection | null>(null);
@@ -109,12 +173,15 @@ export function MeetingsPage() {
   const [message, setMessage] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [conn, cands, noteRows] = await Promise.all([
+    const [conn, cands, noteRows, bucketRows] = await Promise.all([
       api.get<Connection[]>("/integrations"),
       api.get<Candidate[]>("/integrations/candidates"),
       api.get<Notice[]>("/integrations/notices"),
+      api.get<Bucket[]>("/buckets"),
     ]);
     setConnections(conn.filter((row) => row.provider === "krisp"));
+    setInboxes(conn.filter((row) => row.provider !== "krisp" && row.health !== "disconnected"));
+    setBuckets(bucketRows.filter((b) => !b.archivedAt).sort((a, b) => a.sortOrder - b.sortOrder));
     setCandidates(cands);
     setNotices(noteRows);
   }, []);
@@ -171,11 +238,11 @@ export function MeetingsPage() {
     }
   }
 
-  async function patch(data: Record<string, unknown>) {
-    if (!krisp) return;
+  async function patch(data: Record<string, unknown>, id = krisp?.id) {
+    if (!id) return;
     setError(null);
     try {
-      await api.patch(`/integrations/${krisp.id}`, data);
+      await api.patch(`/integrations/${id}`, data);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update connection");
@@ -261,9 +328,17 @@ export function MeetingsPage() {
                 Disconnect Krisp
               </button>
             </div>
+            <IntegrationDefaults connection={krisp} buckets={buckets} onChange={(data) => patch(data, krisp.id)} />
           </>
         )}
       </section>
+
+      {inboxes.map((inbox) => (
+        <section className="account-block" key={inbox.id}>
+          <h2>{PROVIDER_LABEL[inbox.provider] ?? inbox.provider}</h2>
+          <IntegrationDefaults connection={inbox} buckets={buckets} onChange={(data) => patch(data, inbox.id)} />
+        </section>
+      ))}
 
       <section className="account-block">
         <h2>Notices</h2>

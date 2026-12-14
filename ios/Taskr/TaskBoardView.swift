@@ -349,6 +349,33 @@ struct TaskBoardView: View {
             .animation(nil, value: view)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .safeAreaInset(edge: .bottom) {
+            if model.picking {
+                HStack(spacing: 12) {
+                    Button("Cancel") {
+                        model.picked = []
+                        model.picking = false
+                    }
+                    .foregroundStyle(palette.ink)
+                    Spacer()
+                    Button(role: .destructive) {
+                        Task { await deletePicked() }
+                    } label: {
+                        Text(model.picked.isEmpty ? "Delete" : "Delete \(model.picked.count)")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color(red: 0.72, green: 0.22, blue: 0.2).opacity(model.picked.isEmpty ? 0.4 : 1))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    .disabled(model.picked.isEmpty)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(palette.surface)
+            }
+        }
         .onAppear { hydrate() }
         .task(id: loadKey) { await reload() }
         .onChange(of: scenePhase) { _, phase in
@@ -464,6 +491,10 @@ struct TaskBoardView: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(palette.ink)
                 Spacer(minLength: 8)
+                headerCircle("checklist", model.picking ? "Cancel select" : "Select", on: model.picking) {
+                    model.picked = []
+                    model.picking.toggle()
+                }
                 headerCircle("clock.arrow.circlepath", "Recent", on: recentOpen) {
                     recentOpen = true
                 }
@@ -580,6 +611,43 @@ struct TaskBoardView: View {
                 }
             }
         }
+    }
+
+    /// Deletes every picked task at once. The rows leave the list right away, so no gap is left behind.
+    private func deletePicked() async {
+        let ids = model.picked
+        guard !ids.isEmpty else { return }
+        let titles = Dictionary(
+            (store.values.flatMap { $0.tasks + $0.tomorrowTasks + $0.finished } + tasks).map { ($0.id, $0.title) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var failed = 0
+        var gone: Set<String> = []
+        for id in ids {
+            do {
+                try await model.api.postVoid("tasks/\(id)/drop")
+                gone.insert(id)
+                RecentMoves.add(taskId: id, title: titles[id] ?? "Task", action: "Deleted", horizon: nil, reopen: true)
+                await TaskActivity.stop(taskId: id)
+            } catch {
+                failed += 1
+            }
+        }
+        withAnimation(.easeOut(duration: 0.25)) {
+            for key in Array(store.keys) {
+                store[key]?.tasks.removeAll { gone.contains($0.id) }
+                store[key]?.tomorrowTasks.removeAll { gone.contains($0.id) }
+                store[key]?.finished.removeAll { gone.contains($0.id) }
+            }
+            model.picked.subtract(gone)
+        }
+        if failed == 0 {
+            model.picking = false
+            error = nil
+        } else {
+            error = "Couldn't delete \(failed) of them. Try again."
+        }
+        await reload()
     }
 
     private func reload() async {

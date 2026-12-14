@@ -6,6 +6,14 @@ struct FeedbackItem: Codable, Identifiable {
     var status: String
     var prUrl: String?
     var detail: String?
+    /// The server's line for where this stands, such as "PR #21 needs you" or "Merged Dec 12 (PR #21)".
+    var statusText: String?
+    /// accent, attention, success, danger, or muted.
+    var tone: String?
+}
+
+private struct FeedbackSettings: Codable {
+    var autoBuild: Bool
 }
 
 struct FeedbackView: View {
@@ -16,9 +24,18 @@ struct FeedbackView: View {
     @State private var sending = false
     @State private var loaded = false
     @State private var error: String?
+    @State private var autoBuild = false
 
     var body: some View {
         List {
+            Section {
+                Toggle("Build automatically", isOn: Binding(
+                    get: { autoBuild },
+                    set: { newValue in Task { await setAutoBuild(newValue) } }
+                ))
+            } footer: {
+                Text("When on, new feedback starts building as soon as you add it.")
+            }
             Section {
                 TextField("Something Taskr should do", text: $draft, axis: .vertical)
                     .lineLimit(2...4)
@@ -36,9 +53,9 @@ struct FeedbackView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.text)
-                            Text(stateLabel(item.status))
+                            Text(item.statusText ?? stateLabel(item.status))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(stateColor(item.status))
+                                .foregroundStyle(stateColor(item))
                             if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
                                 Text(detail).font(.footnote)
                                     .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
@@ -98,8 +115,16 @@ struct FeedbackView: View {
         }
     }
 
-    private func stateColor(_ status: String) -> Color {
-        switch status {
+    private func stateColor(_ item: FeedbackItem) -> Color {
+        switch item.tone ?? "" {
+        case "accent": return palette.accent
+        case "attention": return .orange
+        case "success": return palette.success
+        case "danger": return palette.danger
+        case "muted": return palette.muted
+        default: break
+        }
+        switch item.status {
         case "queued", "running", "ready": return palette.accent
         case "merged": return palette.success
         case "failed": return palette.danger
@@ -107,7 +132,23 @@ struct FeedbackView: View {
         }
     }
 
+    private func setAutoBuild(_ on: Bool) async {
+        let before = autoBuild
+        autoBuild = on
+        do {
+            let saved: FeedbackSettings = try await model.api.patch("feedback/settings", body: FeedbackSettings(autoBuild: on))
+            autoBuild = saved.autoBuild
+            error = nil
+        } catch {
+            autoBuild = before
+            self.error = "Couldn't change that. \(error.localizedDescription)"
+        }
+    }
+
     private func watch() async {
+        if let settings: FeedbackSettings = try? await model.api.get("feedback/settings") {
+            autoBuild = settings.autoBuild
+        }
         await load()
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
