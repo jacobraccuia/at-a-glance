@@ -56,6 +56,7 @@ struct MacFeedback: View {
                         .onSubmit { Task { await save() } }
                     HStack {
                         Button(sending ? "Adding…" : "Add") { Task { await save() } }
+                            .buttonStyle(.borderedProminent)
                             .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Spacer()
                     }
@@ -65,36 +66,13 @@ struct MacFeedback: View {
                     if items.isEmpty {
                         Text(loaded ? "Nothing yet." : "Loading…").foregroundStyle(palette.muted)
                     }
-                    ForEach(items) { item in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.text)
-                                    .foregroundStyle(palette.ink)
-                                Text(item.statusText ?? stateLabel(item.status))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(stateColor(item))
-                                if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
-                                    Text(detail).font(.caption)
-                                        .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            rowAction(item)
-                            if !isBuilding(item) {
-                                Button { Task { await remove(item) } } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(palette.muted)
-                                .help("Delete")
-                            }
-                        }
-                        .padding(.vertical, 6)
-                        .contextMenu {
-                            if !isBuilding(item) {
-                                Button("Delete", role: .destructive) { Task { await remove(item) } }
-                            }
-                        }
+                    if !openItems.isEmpty {
+                        sectionHeader("Open")
+                        ForEach(openItems) { row($0) }
+                    }
+                    if !doneItems.isEmpty {
+                        sectionHeader("Closed")
+                        ForEach(doneItems) { row($0) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -104,23 +82,71 @@ struct MacFeedback: View {
         .task { await watch() }
     }
 
+    private func isDone(_ item: MacFeedbackItem) -> Bool {
+        item.status == "merged" || item.status == "closed"
+    }
+
+    private var openItems: [MacFeedbackItem] { items.filter { !isDone($0) } }
+    private var doneItems: [MacFeedbackItem] { items.filter { isDone($0) } }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.muted)
+            .padding(.top, 6)
+    }
+
+    private func row(_ item: MacFeedbackItem) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.text)
+                    .foregroundStyle(palette.ink)
+                Text(item.statusText ?? stateLabel(item.status))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(stateColor(item))
+                if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
+                    Text(detail).font(.caption)
+                        .foregroundStyle(item.status == "failed" ? palette.danger : palette.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            rowAction(item)
+            if !isBuilding(item) {
+                Button { Task { await remove(item) } } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Delete")
+            }
+        }
+        .padding(.vertical, 6)
+        .contextMenu {
+            if !isBuilding(item) {
+                Button("Delete", role: .destructive) { Task { await remove(item) } }
+            }
+        }
+    }
+
     @ViewBuilder
     private func rowAction(_ item: MacFeedbackItem) -> some View {
         switch item.status {
         case "ready", "merged", "closed":
             if let raw = item.prUrl, let url = URL(string: raw) {
-                Link("Open", destination: url)
+                Link(destination: url) { Text("Open") }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
         case "queued", "running":
             ProgressView().controlSize(.small)
         case "failed":
             Button("Again") { Task { await start(item) } }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.accent)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
         default:
             Button("Build") { Task { await start(item) } }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.accent)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
         }
     }
 
