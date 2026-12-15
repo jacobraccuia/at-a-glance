@@ -169,6 +169,7 @@ jobs:
     if: always() && needs.target.outputs.ok == 'true'
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: write
       pull-requests: write
       issues: write
@@ -203,6 +204,9 @@ jobs:
           # 2. Checks
           case "$CHECKS" in
             success) checks_line="passed" ;;
+            cancelled|abandoned)
+              checks_line="did not finish ($CHECKS)"
+              reasons+=("Checks did not finish, usually because GitHub had no free Mac runner. Re-run the failed jobs of this run to try again.") ;;
             *) checks_line="did not pass ($CHECKS)"; reasons+=("Checks did not pass.") ;;
           esac
 
@@ -294,6 +298,15 @@ jobs:
           if [ "$outcome" = needs_you ]; then state=failure; else state=success; fi
           gh api "repos/$REPO/statuses/$SHA" -f state="$state" -f context="Feedback review" \
             -f description="$(cut -c1-130 <<<"$head")" -f target_url="$RUN_URL" >/dev/null
+
+          # A pull request opened by this workflow's token also starts a Checks run
+          # that waits for approval and turns into a red failure once the pull
+          # request closes. This workflow already ran Checks, so remove those.
+          gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=pull_request&per_page=100" \
+            --jq '.workflow_runs[] | select(.path == ".github/workflows/checks.yml" and .conclusion == "action_required") | .id' \
+            | while read -r id; do
+                gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null 2>&1 || true
+              done
 
           cat comment.md >> "$GITHUB_STEP_SUMMARY"
           echo "Outcome: $outcome"
