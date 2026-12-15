@@ -34,9 +34,9 @@ struct MacRowSwipe: ViewModifier {
 
     private var rightMarks: [CGFloat] {
         switch rightSteps.count {
-        case 3: return [150, 240, 330]
-        case 2: return [160, 250]
-        default: return rightSteps.isEmpty ? [] : [160]
+        case 3: return [70, 170, 270]
+        case 2: return [70, 170]
+        default: return rightSteps.isEmpty ? [] : [70]
         }
     }
 
