@@ -220,6 +220,19 @@ enum DayStamp {
         }
     }
 
+    /// The calendar day a date-only stamp means, as noon on that day in the phone zone.
+    /// A day saved as midnight in the account zone or UTC can fall on the evening before here.
+    static func intendedDay(_ date: Date, accountTimeZone: String?) -> Date {
+        guard let calendar = calendars(accountTimeZone).first(where: { calendar in
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            return parts.hour == 0 && parts.minute == 0
+        }) else { return date }
+        var parts = calendar.dateComponents([.year, .month, .day], from: date)
+        parts.hour = 12
+        parts.minute = 0
+        return Calendar.current.date(from: parts) ?? date
+    }
+
     static func phrase(_ date: Date, time: Date?) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }

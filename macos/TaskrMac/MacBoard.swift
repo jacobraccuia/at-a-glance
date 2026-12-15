@@ -984,6 +984,28 @@ enum MacDay {
         }
     }
 
+    /// The calendar day a date-only stamp means, as noon on that day in the Mac zone.
+    /// A day saved as midnight in the account zone or UTC can fall on the evening before here.
+    static func intendedDay(_ date: Date, zone: String?) -> Date {
+        var calendars = [Calendar.current]
+        if let zone, let timeZone = TimeZone(identifier: zone) {
+            var account = Calendar(identifier: .gregorian)
+            account.timeZone = timeZone
+            calendars.append(account)
+        }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        calendars.append(utc)
+        guard let calendar = calendars.first(where: { calendar in
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            return parts.hour == 0 && parts.minute == 0
+        }) else { return date }
+        var parts = calendar.dateComponents([.year, .month, .day], from: date)
+        parts.hour = 12
+        parts.minute = 0
+        return Calendar.current.date(from: parts) ?? date
+    }
+
     static func phrase(_ date: Date, time: Date?) -> String {
         let day = date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         guard let time else { return day }
