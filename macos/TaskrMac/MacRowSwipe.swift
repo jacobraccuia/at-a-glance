@@ -28,7 +28,7 @@ struct MacRowSwipe: ViewModifier {
         case .tomorrow: return [("Upcoming", "nextWeek"), ("Later", "later")]
         case .nextWeek: return [("Later", "later")]
         case .past: return [("Today", "today"), ("Tomorrow", "tomorrow"), ("Later", "later")]
-        case .later: return []
+        case .later, .waiting: return []
         }
     }
 

@@ -154,10 +154,11 @@ struct TodayPayload: Decodable {
 }
 
 enum SideList: String, CaseIterable, Identifiable {
-    case past, today, tomorrow, nextWeek, later, all
+    case past, today, tomorrow, nextWeek, later, waiting, all
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .waiting: return "Waiting"
         case .today: return "Today"
         case .tomorrow: return "Tomorrow"
         case .nextWeek: return "Upcoming"
@@ -169,10 +170,11 @@ enum SideList: String, CaseIterable, Identifiable {
 }
 
 enum Horizon: String, CaseIterable, Identifiable {
-    case past, today, tomorrow, nextWeek, later
+    case past, today, tomorrow, nextWeek, later, waiting
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .waiting: return "Waiting"
         case .past: return "Past"
         case .today: return "Today"
         case .tomorrow: return "Tomorrow"
@@ -712,6 +714,7 @@ final class MacModel: ObservableObject {
 
     /// Same windows as the phone. Before today is Past. No date, or past Upcoming, is Later.
     private func place(_ task: MacTask) -> Horizon {
+        if let wait = task.waitingOn, !wait.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .waiting }
         let raw = task.attentionDate ?? task.hardDeadline
         guard let raw, let instant = ISO.date(raw) else { return .later }
         let cal = Calendar.current

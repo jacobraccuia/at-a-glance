@@ -391,7 +391,7 @@ tasksRouter.get("/", async (req, res) => {
     return res.json(tasks);
   }
 
-  if (view === "past" || view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later") {
+  if (view === "past" || view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later" || view === "waiting") {
     const horizon = view as HorizonName;
     const now = new Date();
     const bucketAnd = Array.isArray(baseWhere.AND) ? (baseWhere.AND as object[]) : [];
@@ -407,7 +407,7 @@ tasksRouter.get("/", async (req, res) => {
     const placed = openTasks
       .filter((task) => classifyTask(task, windows) === horizon)
       .sort((a, b) => {
-        if (horizon === "later") return b.createdAt.getTime() - a.createdAt.getTime();
+        if (horizon === "later" || horizon === "waiting") return b.createdAt.getTime() - a.createdAt.getTime();
         if (horizon === "past") {
           const aTime = (a.attentionDate ?? a.hardDeadline)?.getTime() ?? 0;
           const bTime = (b.attentionDate ?? b.hardDeadline)?.getTime() ?? 0;
@@ -454,7 +454,7 @@ tasksRouter.get("/", async (req, res) => {
         : [];
     const occurrences = [...pendingOccurrences, ...completedOccurrences].filter((occurrence) => {
       const day = occurrence.occurrenceDate.toISOString().slice(0, 10);
-      return classifyDateString(day, windows) === horizon;
+      return horizon !== "waiting" && classifyDateString(day, windows) === horizon;
     });
 
     return res.json({ tasks: [...placed, ...completedToday], occurrences });
@@ -591,7 +591,7 @@ tasksRouter.post("/:id/undo", async (req, res) => {
 });
 
 const horizonSchema = z.object({
-  horizon: z.enum(["today", "tomorrow", "nextWeek", "later"]),
+  horizon: z.enum(["today", "tomorrow", "nextWeek", "later", "waiting"]),
   tz: z.string().min(1).max(100).optional(),
 });
 tasksRouter.post("/:id/horizon", async (req, res) => {

@@ -42,8 +42,7 @@ struct FeedbackView: View {
                 Button { Task { await save() } } label: {
                     Text(sending ? "Adding…" : "Add").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(AccentButtonStyle())
                 .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(palette.danger)
@@ -116,8 +115,7 @@ struct FeedbackView: View {
                 .controlSize(.small)
         default:
             Button("Build") { Task { await start(item) } }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(AccentButtonStyle())
         }
     }
 

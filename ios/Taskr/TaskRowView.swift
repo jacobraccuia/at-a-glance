@@ -29,7 +29,7 @@ struct TaskRowView: View {
         case .tomorrow: return [("Upcoming", "nextWeek"), ("Later", "later")]
         case .nextWeek: return [("Later", "later")]
         case .past: return [("Today", "today"), ("Tomorrow", "tomorrow"), ("Later", "later")]
-        case .later, .all: return []
+        case .later, .waiting, .all: return []
         }
     }
 
@@ -70,6 +70,19 @@ struct TaskRowView: View {
             .offset(x: dragX)
             .background { swipeBackdrop }
             .clipShape(RoundedRectangle(cornerRadius: 14))
+            .contextMenu {
+                if task.status != .completed, !task.id.hasPrefix("local-"), !model.picking {
+                    if place == .waiting {
+                        Button("Back to Today", systemImage: "arrow.uturn.backward") {
+                            Task { await settle("Today") { await move("today", back: place.rawValue, name: "Today") } }
+                        }
+                    } else {
+                        Button("Move to Waiting", systemImage: "hourglass") {
+                            Task { await settle("Waiting") { await move("waiting", back: place.rawValue, name: "Waiting") } }
+                        }
+                    }
+                }
+            }
         .modifier(CollapseIfFading(fading: fading))
         .animation(dragX == 0 ? .easeOut(duration: 0.2) : nil, value: dragX)
     }

@@ -297,10 +297,11 @@ enum ISO8601 {
 }
 
 enum BoardView: String, CaseIterable, Identifiable {
-    case past, today, tomorrow, nextWeek, later, all
+    case past, today, tomorrow, nextWeek, later, waiting, all
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .waiting: return "Waiting"
         case .today: return "Today"
         case .tomorrow: return "Tomorrow"
         case .nextWeek: return "Upcoming"
