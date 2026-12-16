@@ -299,8 +299,8 @@ enum DueAlerts {
             if let explicit = stamps.first(where: { !DayStamp.isDateOnly($0, accountTimeZone: accountTimeZone) }) {
                 return listed(task, due: explicit, fire: explicit, ringing: false)
             }
-            guard defaultTimeChosen, let minutes = defaultMinutes, let day = stamps.first else { return nil }
-            let due = clock(minutes, on: day)
+            guard defaultTimeChosen, let minutes = defaultMinutes, let stamp = stamps.first else { return nil }
+            let due = clock(minutes, on: DayStamp.intendedDay(stamp, accountTimeZone: accountTimeZone))
             return listed(task, due: due, fire: due, ringing: false)
         }
     }
@@ -315,8 +315,8 @@ enum DueAlerts {
         let due: Date
         if let explicit {
             due = explicit
-        } else if let minutes = defaultMinutes, let day = stamps.first {
-            due = clock(minutes, on: day)
+        } else if let minutes = defaultMinutes, let stamp = stamps.first {
+            due = clock(minutes, on: DayStamp.intendedDay(stamp, accountTimeZone: accountTimeZone))
         } else {
             return nil
         }

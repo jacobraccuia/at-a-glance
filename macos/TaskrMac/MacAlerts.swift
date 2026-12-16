@@ -288,8 +288,8 @@ enum MacAlerts {
             let due: Date
             if let explicit = stamps.first(where: { !MacDay.isDateOnly($0, zone: zone) }) {
                 due = explicit
-            } else if let minutes = defaultMinutes, let day = stamps.first {
-                due = clock(minutes, on: day)
+            } else if let minutes = defaultMinutes, let stamp = stamps.first {
+                due = clock(minutes, on: MacDay.intendedDay(stamp, zone: zone))
             } else {
                 return nil
             }
@@ -304,8 +304,8 @@ enum MacAlerts {
             if let explicit = stamps.first(where: { !MacDay.isDateOnly($0, zone: zone) }) {
                 return hit(task, due: explicit, fire: explicit, ringing: false)
             }
-            guard defaultTimeChosen, let minutes = defaultMinutes, let day = stamps.first else { return nil }
-            let due = clock(minutes, on: day)
+            guard defaultTimeChosen, let minutes = defaultMinutes, let stamp = stamps.first else { return nil }
+            let due = clock(minutes, on: MacDay.intendedDay(stamp, zone: zone))
             return hit(task, due: due, fire: due, ringing: false)
         }
     }
