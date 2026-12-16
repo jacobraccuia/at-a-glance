@@ -39,9 +39,9 @@ struct TaskRowView: View {
 
     private var rightMarks: [CGFloat] {
         switch rightSteps.count {
-        case 3: return [50, 110, 170]
-        case 2: return [50, 110]
-        default: return rightSteps.isEmpty ? [] : [50]
+        case 3: return [70, 170, 270]
+        case 2: return [70, 170]
+        default: return rightSteps.isEmpty ? [] : [70]
         }
     }
 
@@ -114,7 +114,7 @@ struct TaskRowView: View {
 
     private func track(_ dx: CGFloat) {
         guard !model.picking, task.status != .completed, stamp == nil else { return }
-        let rightCap = (rightMarks.last ?? 0) + (rightMarks.isEmpty ? 0 : 60)
+        let rightCap = (rightMarks.last ?? 0) + (rightMarks.isEmpty ? 0 : 80)
         dragX = min(rightCap, max(-320, dx))
         onClaimSwipe(dragX <= -archiveAt || (rightMarks.first.map { dragX >= $0 } ?? false))
     }
