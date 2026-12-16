@@ -34,9 +34,9 @@ struct MacRowSwipe: ViewModifier {
 
     private var rightMarks: [CGFloat] {
         switch rightSteps.count {
-        case 3: return [70, 170, 270]
-        case 2: return [70, 170]
-        default: return rightSteps.isEmpty ? [] : [70]
+        case 3: return [50, 110, 170]
+        case 2: return [50, 110]
+        default: return rightSteps.isEmpty ? [] : [50]
         }
     }
 
@@ -160,7 +160,7 @@ struct MacRowSwipe: ViewModifier {
     }
 
     private func track(_ x: CGFloat) {
-        let rightCap = (rightMarks.last ?? 0) + (rightMarks.isEmpty ? 0 : 80)
+        let rightCap = (rightMarks.last ?? 0) + (rightMarks.isEmpty ? 0 : 60)
         dragX = min(rightCap, max(-320, x))
     }
 

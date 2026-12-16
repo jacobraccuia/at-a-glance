@@ -14,13 +14,13 @@ export type SwipeStage = "none" | "left" | "left-far" | "right-near" | "right-mi
 
 const LEFT_ARCHIVE = 100;
 const LEFT_DELETE = 200;
-const RIGHT_NEAR_THRESHOLD = 160;
-const RIGHT_FAR_THRESHOLD = 250;
-const RIGHT_3_NEAR = 150;
-const RIGHT_3_MID = 240;
-const RIGHT_3_FAR = 330;
-const MAX_DRAG = 280;
-const MAX_DRAG_3 = 410;
+const RIGHT_NEAR_THRESHOLD = 60;
+const RIGHT_FAR_THRESHOLD = 120;
+const RIGHT_3_NEAR = 60;
+const RIGHT_3_MID = 120;
+const RIGHT_3_FAR = 180;
+const MAX_DRAG = 180;
+const MAX_DRAG_3 = 240;
 // A touch/mouse move smaller than this (in either axis) doesn't yet commit
 // to being a horizontal swipe vs. a vertical page scroll.
 const AXIS_LOCK_DISTANCE = 24;
@@ -99,12 +99,12 @@ export function useSwipeRow({
       axis.current = "vertical";
     } else if (axis.current === "none") {
       if (Math.abs(dx) < AXIS_LOCK_DISTANCE && Math.abs(dy) < AXIS_LOCK_DISTANCE) return;
-      axis.current = Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy) * 3.2 ? "horizontal" : "vertical";
+      axis.current = Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 3.2 ? "horizontal" : "vertical";
     }
     if (axis.current === "vertical") return;
     e.preventDefault();
     setDragging(true);
-    const limit = !allowRight ? 0 : zones === 3 ? MAX_DRAG_3 : 340;
+    const limit = !allowRight ? 0 : zones === 3 ? MAX_DRAG_3 : MAX_DRAG;
     const next = Math.max(-320, Math.min(limit, dx));
     setDragX(next);
     const rightStart = zones === 3 ? RIGHT_3_NEAR : RIGHT_NEAR_THRESHOLD;
