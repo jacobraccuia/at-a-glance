@@ -214,6 +214,7 @@ struct MacMeetings: View {
                     }
                     HStack {
                         Button("Add to tasks") { Task { await decide(candidate.id, "publish") } }
+                        Button("Completed") { Task { await decide(candidate.id, "complete") } }
                         Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
                         Button("Dismiss") { Task { await decide(candidate.id, "dismiss") } }
                     }
@@ -412,7 +413,7 @@ struct MacMeetings: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
-        let leaves = action == "dismiss" || action == "keep_restricted"
+        let leaves = action == "dismiss" || action == "keep_restricted" || action == "complete"
         let snapshot = candidates
         if leaves {
             candidates.removeAll { $0.id == id }
@@ -463,6 +464,7 @@ struct MacPendingSheet: View {
                             }
                             HStack {
                                 Button("Add") { Task { await decide(candidate.id, "publish") } }
+                                Button("Completed") { Task { await decide(candidate.id, "complete") } }
                                 Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
                                 Button("Dismiss") { Task { await decide(candidate.id, "dismiss") } }
                             }
@@ -491,7 +493,7 @@ struct MacPendingSheet: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
-        let leaves = action == "dismiss" || action == "keep_restricted"
+        let leaves = action == "dismiss" || action == "keep_restricted" || action == "complete"
         let snapshot = items
         if leaves {
             items.removeAll { $0.id == id }

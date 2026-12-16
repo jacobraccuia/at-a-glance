@@ -208,13 +208,7 @@ struct MeetingsView: View {
                                         .font(.caption)
                                         .foregroundStyle(palette.muted)
                                 }
-                                HStack(spacing: 8) {
-                                    Button("Add") { Task { await decide(candidate.id, "publish") } }
-                                    Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
-                                    Button("Dismiss", role: .destructive) { Task { await decide(candidate.id, "dismiss") } }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                CandidateActions { action in Task { await decide(candidate.id, action) } }
                             }
                             .padding(.top, 8)
                         }
@@ -451,7 +445,7 @@ struct MeetingsView: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
-        let leaves = action == "dismiss" || action == "keep_restricted"
+        let leaves = action == "dismiss" || action == "keep_restricted" || action == "complete"
         let snapshot = candidates
         if leaves {
             candidates.removeAll { $0.id == id }
@@ -509,13 +503,7 @@ struct PendingFollowUpsSheet: View {
                                     .font(.caption)
                                     .foregroundStyle(palette.muted)
                             }
-                            HStack(spacing: 8) {
-                                Button("Add") { Task { await decide(candidate.id, "publish") } }
-                                Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
-                                Button("Dismiss", role: .destructive) { Task { await decide(candidate.id, "dismiss") } }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            CandidateActions { action in Task { await decide(candidate.id, action) } }
                         }
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -551,7 +539,7 @@ struct PendingFollowUpsSheet: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
-        let leaves = action == "dismiss" || action == "keep_restricted"
+        let leaves = action == "dismiss" || action == "keep_restricted" || action == "complete"
         let snapshot = items
         if leaves {
             items.removeAll { $0.id == id }
@@ -965,3 +953,33 @@ private final class InboxAnchor: NSObject, ASWebAuthenticationPresentationContex
     }
 }
 private struct DecideBody: Encodable { let action: String }
+
+/// Add / Completed / Keep private / Dismiss. Falls back to two rows when one row won't fit.
+private struct CandidateActions: View {
+    let decide: (String) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                primary
+                secondary
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { primary }
+                HStack(spacing: 8) { secondary }
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    @ViewBuilder private var primary: some View {
+        Button("Add") { decide("publish") }
+        Button("Completed") { decide("complete") }
+    }
+
+    @ViewBuilder private var secondary: some View {
+        Button("Keep private") { decide("keep_restricted") }
+        Button("Dismiss", role: .destructive) { decide("dismiss") }
+    }
+}
