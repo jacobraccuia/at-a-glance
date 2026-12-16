@@ -391,7 +391,7 @@ tasksRouter.get("/", async (req, res) => {
     return res.json(tasks);
   }
 
-  if (view === "past" || view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later") {
+  if (view === "past" || view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later" || view === "waiting") {
     const horizon = view as HorizonName;
     const now = new Date();
     const bucketAnd = Array.isArray(baseWhere.AND) ? (baseWhere.AND as object[]) : [];
@@ -407,7 +407,7 @@ tasksRouter.get("/", async (req, res) => {
     const placed = openTasks
       .filter((task) => classifyTask(task, windows) === horizon)
       .sort((a, b) => {
-        if (horizon === "later") return b.createdAt.getTime() - a.createdAt.getTime();
+        if (horizon === "later" || horizon === "waiting") return b.createdAt.getTime() - a.createdAt.getTime();
         if (horizon === "past") {
           const aTime = (a.attentionDate ?? a.hardDeadline)?.getTime() ?? 0;
           const bTime = (b.attentionDate ?? b.hardDeadline)?.getTime() ?? 0;
@@ -548,6 +548,10 @@ tasksRouter.patch("/:id", async (req, res) => {
   delete data.recurrence;
   if ("attentionDate" in data) data.attentionDate = data.attentionDate ? new Date(data.attentionDate as string) : null;
   if ("hardDeadline" in data) data.hardDeadline = data.hardDeadline ? new Date(data.hardDeadline as string) : null;
+  // Picking a different day takes the task out of Waiting.
+  if (task.waitingSince && data.attentionDate instanceof Date && data.attentionDate.getTime() !== task.attentionDate?.getTime()) {
+    data.waitingSince = null;
+  }
   if ("bucketId" in parsed.data) {
     const next = parsed.data.bucketId || (await ensureDefaultBucket(userId)).id;
     const bucket = await prisma.bucket.findFirst({ where: { id: next, userId, archivedAt: null } });
@@ -591,7 +595,7 @@ tasksRouter.post("/:id/undo", async (req, res) => {
 });
 
 const horizonSchema = z.object({
-  horizon: z.enum(["today", "tomorrow", "nextWeek", "later"]),
+  horizon: z.enum(["today", "tomorrow", "nextWeek", "later", "waiting"]),
   tz: z.string().min(1).max(100).optional(),
 });
 tasksRouter.post("/:id/horizon", async (req, res) => {

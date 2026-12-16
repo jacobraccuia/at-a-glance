@@ -230,7 +230,9 @@ model Task {
   /// How big the work is. Optional. Does not move the task between lists.
   effort             Effort?
   waitingOn          String?
-  recurrenceRuleId   String?
+  /// Set when the task is parked in Waiting: to do, but out of the person's hands.
+  waitingSince       DateTime?
+  recurrenceRuleId  String?
   recurrenceRule     RecurrenceRule? @relation(fields: [recurrenceRuleId], references: [id], onDelete: SetNull)
   snoozedUntil       DateTime?
   completedAt        DateTime?

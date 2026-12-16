@@ -24,16 +24,18 @@ struct MacRowSwipe: ViewModifier {
 
     private var rightSteps: [(label: String, horizon: String)] {
         switch place {
-        case .today: return [("Tomorrow", "tomorrow"), ("Upcoming", "nextWeek"), ("Later", "later")]
-        case .tomorrow: return [("Upcoming", "nextWeek"), ("Later", "later")]
-        case .nextWeek: return [("Later", "later")]
-        case .past: return [("Today", "today"), ("Tomorrow", "tomorrow"), ("Later", "later")]
-        case .later: return []
+        case .today: return [("Tomorrow", "tomorrow"), ("Upcoming", "nextWeek"), ("Later", "later"), ("Waiting", "waiting")]
+        case .tomorrow: return [("Upcoming", "nextWeek"), ("Later", "later"), ("Waiting", "waiting")]
+        case .nextWeek: return [("Later", "later"), ("Waiting", "waiting")]
+        case .past: return [("Today", "today"), ("Tomorrow", "tomorrow"), ("Later", "later"), ("Waiting", "waiting")]
+        case .later: return [("Waiting", "waiting")]
+        case .waiting: return [("Today", "today"), ("Later", "later")]
         }
     }
 
     private var rightMarks: [CGFloat] {
         switch rightSteps.count {
+        case 4: return [60, 130, 200, 270]
         case 3: return [70, 170, 270]
         case 2: return [70, 170]
         default: return rightSteps.isEmpty ? [] : [70]
@@ -50,6 +52,7 @@ struct MacRowSwipe: ViewModifier {
         if dragX <= -deleteAt { return Color(red: 0.72, green: 0.22, blue: 0.2) }
         if dragX < 0 { return Color(red: 0.38, green: 0.4, blue: 0.5) }
         switch max(0, rightIndex(dragX)) {
+        case 3: return Color(red: 0.35, green: 0.30, blue: 0.55)
         case 2: return Color(red: 0.32, green: 0.30, blue: 0.28)
         case 1: return Color(red: 0.55, green: 0.32, blue: 0.08)
         default: return Color(red: 0.85, green: 0.52, blue: 0.1)

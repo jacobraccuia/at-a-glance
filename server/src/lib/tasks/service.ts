@@ -41,7 +41,7 @@ export type TaskOp =
   | { ok: false; status: number; error: string };
 
 function attentionOn(
-  horizon: Exclude<HorizonName, "later" | "past">,
+  horizon: Exclude<HorizonName, "later" | "past" | "waiting">,
   windows: ReturnType<typeof horizonWindows>,
   tz: string,
   timeMinutes: number | null | undefined
@@ -210,9 +210,11 @@ export async function setHorizon(
   const updated = await prisma.task.update({
     where: { id: task.id },
     data:
-      horizon === "later"
-        ? { status: task.hardDeadline ? "active" : "captured", attentionDate: null, snoozedUntil: null }
-        : { status: "active", attentionDate: attentionInstant(horizon, windows), snoozedUntil: null },
+      horizon === "waiting"
+        ? { status: "active", waitingSince: task.waitingSince ?? new Date(), snoozedUntil: null }
+        : horizon === "later"
+          ? { status: task.hardDeadline ? "active" : "captured", attentionDate: null, snoozedUntil: null, waitingSince: null }
+          : { status: "active", attentionDate: attentionInstant(horizon, windows), snoozedUntil: null, waitingSince: null },
   });
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "updated", payload: { horizon, via: "assistant" } });
   const place = classifyTask(updated, windows);
@@ -318,7 +320,7 @@ export async function createAssistantTask(
   userId: string,
   input: {
     title: string;
-    horizon?: Exclude<HorizonName, "past"> | null;
+    horizon?: Exclude<HorizonName, "past" | "waiting"> | null;
     bucketName?: string | null;
     estimateMinutes?: number | null;
     importance?: "low" | "medium" | "high" | null;

@@ -455,6 +455,7 @@ struct MacBoard: View {
                 Button("Tomorrow") { Task { await model.move(task, horizon: "tomorrow", label: "Tomorrow") } }
                 Button("Upcoming") { Task { await model.move(task, horizon: "nextWeek", label: "Upcoming") } }
                 Button("Later") { Task { await model.move(task, horizon: "later", label: "Later") } }
+                Button("Waiting") { Task { await model.move(task, horizon: "waiting", label: "Waiting") } }
                 Divider()
                 Button("Archive") { Task { await model.archive(task) } }
                 Button("Delete", role: .destructive) { Task { await model.drop(task) } }
@@ -620,6 +621,7 @@ struct MacBoard: View {
     }
 
     private func place(of task: MacTask) -> Horizon {
+        if task.waitingSince != nil { return .waiting }
         let raw = task.attentionDate ?? task.hardDeadline
         guard let raw, let instant = ISO.date(raw) else { return .later }
         var cal = Calendar(identifier: .gregorian)

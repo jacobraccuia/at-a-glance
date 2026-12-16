@@ -25,16 +25,19 @@ struct TaskRowView: View {
     /// Every place further out. Today has three. Later has none.
     private var rightSteps: [(label: String, horizon: String)] {
         switch place {
-        case .today: return [("Tomorrow", "tomorrow"), ("Upcoming", "nextWeek"), ("Later", "later")]
-        case .tomorrow: return [("Upcoming", "nextWeek"), ("Later", "later")]
-        case .nextWeek: return [("Later", "later")]
-        case .past: return [("Today", "today"), ("Tomorrow", "tomorrow"), ("Later", "later")]
-        case .later, .all: return []
+        case .today: return [("Tomorrow", "tomorrow"), ("Upcoming", "nextWeek"), ("Later", "later"), ("Waiting", "waiting")]
+        case .tomorrow: return [("Upcoming", "nextWeek"), ("Later", "later"), ("Waiting", "waiting")]
+        case .nextWeek: return [("Later", "later"), ("Waiting", "waiting")]
+        case .past: return [("Today", "today"), ("Tomorrow", "tomorrow"), ("Later", "later"), ("Waiting", "waiting")]
+        case .later: return [("Waiting", "waiting")]
+        case .waiting: return [("Today", "today"), ("Later", "later")]
+        case .all: return []
         }
     }
 
     private var rightMarks: [CGFloat] {
         switch rightSteps.count {
+        case 4: return [60, 130, 200, 270]
         case 3: return [70, 170, 270]
         case 2: return [70, 170]
         default: return rightSteps.isEmpty ? [] : [70]
@@ -58,6 +61,7 @@ struct TaskRowView: View {
         if leftDeletes { return Color(red: 0.72, green: 0.22, blue: 0.2) }
         if dragX < 0 { return Color(red: 0.38, green: 0.4, blue: 0.5) }
         switch max(0, rightIndex) {
+        case 3: return Color(red: 0.35, green: 0.30, blue: 0.55)
         case 2: return Color(red: 0.32, green: 0.30, blue: 0.28)
         case 1: return Color(red: 0.55, green: 0.32, blue: 0.08)
         default: return Color(red: 0.85, green: 0.52, blue: 0.1)
@@ -352,7 +356,7 @@ struct TaskRowView: View {
         struct Body: Encodable { let horizon: String; let tz: String }
         do {
             try await model.api.postVoid("tasks/\(task.id)/horizon", body: Body(horizon: horizon, tz: TimeZone.current.identifier))
-            let previous = ["today", "tomorrow", "nextWeek", "later"].contains(back) ? back : nil
+            let previous = ["today", "tomorrow", "nextWeek", "later", "waiting"].contains(back) ? back : nil
             RecentMoves.add(taskId: task.id, title: task.title, action: "Moved to \(name)", horizon: previous, reopen: false)
             await TaskActivity.stop(taskId: task.id)
         } catch {}

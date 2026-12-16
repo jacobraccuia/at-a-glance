@@ -3,7 +3,7 @@
 // Today does not keep yesterday's work.
 import { addDaysToDateString, endOfDayInTimeZone, startOfDayInTimeZone } from "./timezone.js";
 
-export type HorizonName = "past" | "today" | "tomorrow" | "nextWeek" | "later";
+export type HorizonName = "past" | "today" | "tomorrow" | "nextWeek" | "later" | "waiting";
 
 export interface HorizonWindows {
   todayISO: string;
@@ -47,7 +47,7 @@ export function horizonWindows(todayISO: string, tz: string, weekStartsOn = 0): 
   };
 }
 
-export function attentionInstant(horizon: Exclude<HorizonName, "later" | "past">, windows: HorizonWindows): Date {
+export function attentionInstant(horizon: Exclude<HorizonName, "later" | "past" | "waiting">, windows: HorizonWindows): Date {
   if (horizon === "today") return windows.todayStart;
   if (horizon === "tomorrow") return windows.tomorrowStart;
   return windows.nextWeekStart;
@@ -71,9 +71,10 @@ export function classifyInstant(date: Date | null | undefined, windows: HorizonW
 }
 
 export function classifyTask(
-  task: { attentionDate?: Date | null; hardDeadline?: Date | null },
+  task: { attentionDate?: Date | null; hardDeadline?: Date | null; waitingSince?: Date | null },
   windows: HorizonWindows
 ): HorizonName {
+  if (task.waitingSince) return "waiting";
   return classifyInstant(effectiveInstant(task), windows);
 }
 
@@ -91,5 +92,6 @@ export function horizonLabel(name: HorizonName): string {
   if (name === "today") return "Today";
   if (name === "tomorrow") return "Tomorrow";
   if (name === "nextWeek") return "Upcoming";
+  if (name === "waiting") return "Waiting";
   return "Later";
 }

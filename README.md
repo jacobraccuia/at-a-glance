@@ -12,7 +12,9 @@ was set. A sideways swipe has to be deliberate. Account is the profile icon.
 Talk opens Puck. The mic starts immediately. A quiet call hangs up after
 20 seconds. A named clock time stays on that day. Midnight means the day
 only. A capture with no date goes to **Today**. Saying later stays Later.
-The groups are Past, Today, Tomorrow, Upcoming, and Later. Past is first
+The groups are Past, Today, Tomorrow, Upcoming, Later, and Waiting. Waiting
+holds things you still owe but that are out of your hands. Swipe a task right
+to its last stop, or use Waiting on the Mac, to park it there. Past is first
 in the menu. An unfinished day before today sits in Past. Everything hides
 Past when it is empty, and hides completed tasks unless the filter is
 Completed. Today follows the timezone the phone or Mac is in. A passed

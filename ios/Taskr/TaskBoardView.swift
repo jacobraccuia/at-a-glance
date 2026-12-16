@@ -97,7 +97,7 @@ struct TaskBoardView: View {
     }
 
     private var horizonStacks: [HorizonStack] {
-        let order: [BoardView] = [.past, .today, .tomorrow, .nextWeek, .later]
+        let order: [BoardView] = [.past, .today, .tomorrow, .nextWeek, .later, .waiting]
         return order.compactMap { horizon in
             let rows = pending.filter { place(of: $0) == horizon }
             if horizon == .past, rows.isEmpty, pastOccurrences.isEmpty { return nil }
@@ -113,6 +113,7 @@ struct TaskBoardView: View {
 
     /// Same windows as the server. Attention date, else deadline. Before today is Past. No date, or past Upcoming, is Later.
     private func place(of task: TaskItem) -> BoardView {
+        if task.waitingSince != nil { return .waiting }
         let raw = task.attentionDate ?? task.hardDeadline
         guard let raw, let instant = ISO8601.date(raw) else { return .later }
         var cal = Calendar(identifier: .gregorian)
@@ -449,7 +450,7 @@ struct TaskBoardView: View {
         }
         if target == .all {
             var rows: [TaskItem] = []
-            for name in [BoardView.today, .tomorrow, .nextWeek, .later] {
+            for name in [BoardView.today, .tomorrow, .nextWeek, .later, .waiting] {
                 guard let snap = store[cacheKey(for: name, search: "", status: "")] else { continue }
                 rows.append(contentsOf: snap.tasks)
                 rows.append(contentsOf: snap.tomorrowTasks)
