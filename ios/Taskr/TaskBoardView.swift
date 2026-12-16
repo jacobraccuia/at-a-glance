@@ -349,32 +349,10 @@ struct TaskBoardView: View {
             .animation(nil, value: view)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .safeAreaInset(edge: .bottom) {
-            if model.picking {
-                HStack(spacing: 12) {
-                    Button("Cancel") {
-                        model.picked = []
-                        model.picking = false
-                    }
-                    .foregroundStyle(palette.ink)
-                    Spacer()
-                    Button(role: .destructive) {
-                        Task { await deletePicked() }
-                    } label: {
-                        Text(model.picked.isEmpty ? "Delete" : "Delete \(model.picked.count)")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Color(red: 0.72, green: 0.22, blue: 0.2).opacity(model.picked.isEmpty ? 0.4 : 1))
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
-                    }
-                    .disabled(model.picked.isEmpty)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(palette.surface)
-            }
+        // The Select bar lives in MainShell's bottom chrome, which sits over this board.
+        // Its Delete button asks here, since the board owns the rows that need to leave.
+        .onChange(of: model.deletePickedAsk) { _, _ in
+            Task { await deletePicked() }
         }
         .onAppear { hydrate() }
         .task(id: loadKey) { await reload() }
@@ -616,7 +594,9 @@ struct TaskBoardView: View {
     /// Deletes every picked task at once. The rows leave the list right away, so no gap is left behind.
     private func deletePicked() async {
         let ids = model.picked
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, !model.deletingPicked else { return }
+        model.deletingPicked = true
+        defer { model.deletingPicked = false }
         let titles = Dictionary(
             (store.values.flatMap { $0.tasks + $0.tomorrowTasks + $0.finished } + tasks).map { ($0.id, $0.title) },
             uniquingKeysWith: { first, _ in first }

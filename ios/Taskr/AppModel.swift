@@ -23,6 +23,9 @@ final class AppModel: ObservableObject {
     /// Select mode: tapping rows picks them, and one button deletes the lot.
     @Published var picking = false
     @Published var picked: Set<String> = []
+    /// Bumps when the Select bar's Delete is tapped. The board does the deleting.
+    @Published var deletePickedAsk = 0
+    @Published var deletingPicked = false
     @Published var talkKind: TalkKind = .live
     /// "" is All. A session filter, not remembered, so the board opens on All.
     @Published var bucketSpot = ""
