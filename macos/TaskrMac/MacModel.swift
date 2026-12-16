@@ -521,24 +521,34 @@ final class MacModel: ObservableObject {
 
     func archive(_ task: MacTask) async {
         guard !task.id.hasPrefix("local-") else { return }
+        withAnimation(.easeOut(duration: 0.2)) { removeLocally(task.id) }
         do {
             try await api.postVoid("tasks/\(task.id)/archive")
             MacRecent.add(taskId: task.id, title: task.title, action: "Archived", horizon: nil, reopen: true)
             await reload()
         } catch {
             self.error = error.localizedDescription
+            await reload()
         }
     }
 
     func drop(_ task: MacTask) async {
         guard !task.id.hasPrefix("local-") else { return }
+        withAnimation(.easeOut(duration: 0.2)) { removeLocally(task.id) }
         do {
             try await api.postVoid("tasks/\(task.id)/drop")
             MacRecent.add(taskId: task.id, title: task.title, action: "Deleted", horizon: nil, reopen: true)
             await reload()
         } catch {
             self.error = error.localizedDescription
+            await reload()
         }
+    }
+
+    private func removeLocally(_ id: String) {
+        tasks.removeAll { $0.id == id }
+        tomorrowTasks.removeAll { $0.id == id }
+        finished.removeAll { $0.id == id }
     }
 
     /// Deletes every picked task. Rows leave the list at once, then the list reloads.
@@ -605,12 +615,23 @@ final class MacModel: ObservableObject {
 
     func toggle(_ task: MacTask) async {
         guard !task.id.hasPrefix("local-") else { return }
-        let path = task.status == "completed" ? "tasks/\(task.id)/undo" : "tasks/\(task.id)/complete"
+        let done = task.status == "completed"
+        let path = done ? "tasks/\(task.id)/undo" : "tasks/\(task.id)/complete"
+        // Show the change now; the reload after the save confirms it (or puts it back).
+        withAnimation(.easeOut(duration: 0.15)) {
+            if let i = tasks.firstIndex(where: { $0.id == task.id }) { tasks[i].status = done ? "active" : "completed" }
+            if let i = tomorrowTasks.firstIndex(where: { $0.id == task.id }) { tomorrowTasks[i].status = done ? "active" : "completed" }
+        }
         await post(path)
     }
 
     func toggle(_ item: MacOccurrence) async {
-        let action = item.status == "completed" ? "undo" : "complete"
+        let done = item.status == "completed"
+        let action = done ? "undo" : "complete"
+        withAnimation(.easeOut(duration: 0.15)) {
+            if let i = occurrences.firstIndex(where: { $0.id == item.id }) { occurrences[i].status = done ? "pending" : "completed" }
+            if let i = tomorrowOccurrences.firstIndex(where: { $0.id == item.id }) { tomorrowOccurrences[i].status = done ? "pending" : "completed" }
+        }
         await post("tasks/\(item.taskId)/occurrences/\(item.id)/\(action)")
     }
 
@@ -707,6 +728,7 @@ final class MacModel: ObservableObject {
             await reload()
         } catch {
             self.error = error.localizedDescription
+            await reload()
         }
     }
 
