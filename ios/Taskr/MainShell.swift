@@ -78,12 +78,16 @@ struct MainShell: View {
     /// Add field sits on the circles. While typing, the circles drop away and the field rides the keyboard.
     private var bottomChrome: some View {
         VStack(spacing: 10) {
-            if model.bucketSpot != "__archive" {
-                CaptureBar()
-                    .padding(.horizontal, 16)
-            }
-            if keyboardOverlap == 0 {
-                bottomBar
+            if model.picking {
+                pickBar
+            } else {
+                if model.bucketSpot != "__archive" {
+                    CaptureBar()
+                        .padding(.horizontal, 16)
+                }
+                if keyboardOverlap == 0 {
+                    bottomBar
+                }
             }
         }
         .padding(.top, 12)
@@ -93,6 +97,45 @@ struct MainShell: View {
                 .ignoresSafeArea(edges: .bottom)
                 .shadow(color: .black.opacity(0.08), radius: 10, y: -3)
         }
+    }
+
+    /// Select mode swaps the add field and circles for Cancel and Delete.
+    private var pickBar: some View {
+        HStack(spacing: 12) {
+            Button("Cancel") {
+                model.picked = []
+                model.picking = false
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(palette.ink)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(palette.surface, in: Capsule())
+            .overlay(Capsule().stroke(palette.border))
+            Spacer()
+            Text(model.picked.isEmpty ? "Tap tasks to select" : "\(model.picked.count) selected")
+                .font(.subheadline)
+                .foregroundStyle(palette.muted)
+            Spacer()
+            Button(role: .destructive) {
+                model.deletePickedAsk += 1
+            } label: {
+                HStack(spacing: 6) {
+                    if model.deletingPicked {
+                        ProgressView().tint(.white)
+                    }
+                    Text(model.picked.isEmpty ? "Delete" : "Delete \(model.picked.count)")
+                }
+                .font(.body.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(palette.danger.opacity(model.picked.isEmpty ? 0.4 : 1), in: Capsule())
+                .foregroundStyle(.white)
+            }
+            .disabled(model.picked.isEmpty || model.deletingPicked)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
     }
 
     private var talkButton: some View {
