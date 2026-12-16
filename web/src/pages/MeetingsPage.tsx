@@ -251,7 +251,7 @@ export function MeetingsPage() {
 
   async function decide(id: string, action: string) {
     setError(null);
-    const leaves = action === "dismiss" || action === "keep_restricted";
+    const leaves = action === "dismiss" || action === "keep_restricted" || action === "complete";
     const snapshot = candidates;
     if (leaves) setCandidates((rows) => rows.filter((row) => row.id !== id));
     try {
@@ -381,6 +381,9 @@ export function MeetingsPage() {
               <span className="focus-row">
                 <button type="button" onClick={() => decide(candidate.id, "publish")}>
                   Add to tasks
+                </button>
+                <button type="button" onClick={() => decide(candidate.id, "complete")}>
+                  Completed
                 </button>
                 <button type="button" onClick={() => decide(candidate.id, "keep_restricted")}>
                   Keep private

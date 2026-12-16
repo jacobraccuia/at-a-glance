@@ -13,6 +13,7 @@ import { usableSecret } from "../../lib/integrations/mail/token.js";
 import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
 import { scanHistory } from "../../lib/integrations/discover.js";
 import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
+import { completeTask } from "../../lib/tasks/service.js";
 import { evidenceForViewer, isMe, isUsersAction } from "../../lib/integrations/policy.js";
 import { identityNamesFor } from "../../lib/integrations/identity.js";
 import { KRISP_KEEP_FROM } from "../../lib/timezone.js";
@@ -342,7 +343,7 @@ connectionsRouter.get("/:id/sources", async (req, res) => {
 connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
   const parsed = z
     .object({
-      action: z.enum(["publish", "edit_publish", "keep_restricted", "dismiss"]),
+      action: z.enum(["publish", "edit_publish", "complete", "keep_restricted", "dismiss"]),
       title: z.string().min(1).max(500).optional(),
       nextStep: z.string().max(1000).nullable().optional(),
       contact: z.string().max(200).nullable().optional(),
@@ -391,7 +392,7 @@ connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
     contact: parsed.data.contact !== undefined ? parsed.data.contact : candidate.publishedContact,
     description: null,
     outcome: "publish" as const,
-    reason: "Reviewer approved publication",
+    reason: parsed.data.action === "complete" ? "Reviewer marked it already done" : "Reviewer approved publication",
   };
 
   // The person already reviewed it by tapping Add. Hold only a title that still looks confidential.
@@ -412,6 +413,14 @@ connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
     reason: preview.reason,
   });
   if (!result.ok) return res.status(result.status).json({ error: result.error });
+
+  // Already done: record the task as completed so it lands in history instead of the board.
+  if (parsed.data.action === "complete") {
+    const done = await completeTask(userId, result.taskId, "occurrence", "meeting-review");
+    if (!done.ok) return res.status(done.status).json({ error: done.error });
+    return res.json({ ok: true, taskId: result.taskId });
+  }
+
   await createNotice({
     userId,
     kind: "task_published",

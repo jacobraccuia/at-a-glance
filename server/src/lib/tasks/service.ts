@@ -80,7 +80,8 @@ export async function taskIdsDoneToday(userId: string, tz: string): Promise<Set<
 export async function completeTask(
   userId: string,
   taskId: string,
-  mode: "refuse-recurring" | "occurrence"
+  mode: "refuse-recurring" | "occurrence",
+  via = "assistant"
 ): Promise<TaskOp> {
   const task = await ownedTask(userId, taskId);
   if (!task) return { ok: false, status: 404, error: "Task not found" };
@@ -114,7 +115,7 @@ export async function completeTask(
       taskId: task.id,
       userId,
       type: "completed",
-      payload: { via: "assistant", occurrenceId: occurrence.id },
+      payload: { via, occurrenceId: occurrence.id },
     });
     return {
       ok: true,
@@ -129,7 +130,7 @@ export async function completeTask(
     where: { id: task.id },
     data: { status: "completed", completedAt: new Date() },
   });
-  await logTaskEvent(prisma, { taskId: task.id, userId, type: "completed", payload: { via: "assistant" } });
+  await logTaskEvent(prisma, { taskId: task.id, userId, type: "completed", payload: { via } });
   return {
     ok: true,
     summary: `Marked "${updated.title}" done`,
