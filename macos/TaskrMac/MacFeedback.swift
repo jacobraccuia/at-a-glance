@@ -56,7 +56,7 @@ struct MacFeedback: View {
                         .onSubmit { Task { await save() } }
                     HStack {
                         Button(sending ? "Adding…" : "Add") { Task { await save() } }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(MacAccentButtonStyle())
                             .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Spacer()
                     }
@@ -145,8 +145,7 @@ struct MacFeedback: View {
                 .controlSize(.small)
         default:
             Button("Build") { Task { await start(item) } }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(MacAccentButtonStyle())
         }
     }
 

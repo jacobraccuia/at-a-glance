@@ -41,7 +41,7 @@ export type TaskOp =
   | { ok: false; status: number; error: string };
 
 function attentionOn(
-  horizon: Exclude<HorizonName, "later" | "past">,
+  horizon: Exclude<HorizonName, "later" | "past" | "waiting">,
   windows: ReturnType<typeof horizonWindows>,
   tz: string,
   timeMinutes: number | null | undefined
@@ -207,13 +207,15 @@ export async function setHorizon(
   const task = await ownedTask(userId, taskId);
   if (!task) return { ok: false, status: 404, error: "Task not found" };
   const { windows } = await clock(userId, zone);
-  const updated = await prisma.task.update({
-    where: { id: task.id },
-    data:
-      horizon === "later"
-        ? { status: task.hardDeadline ? "active" : "captured", attentionDate: null, snoozedUntil: null }
-        : { status: "active", attentionDate: attentionInstant(horizon, windows), snoozedUntil: null },
-  });
+  // Waiting keeps its dates and just marks the task as out of my hands.
+  // Any other place means it is back in my hands, so the note is cleared.
+  const data =
+    horizon === "waiting"
+      ? { waitingOn: task.waitingOn?.trim() ? task.waitingOn : "Someone else", snoozedUntil: null }
+      : horizon === "later"
+        ? { status: task.hardDeadline ? ("active" as const) : ("captured" as const), attentionDate: null, snoozedUntil: null, waitingOn: null }
+        : { status: "active" as const, attentionDate: attentionInstant(horizon, windows), snoozedUntil: null, waitingOn: null };
+  const updated = await prisma.task.update({ where: { id: task.id }, data });
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "updated", payload: { horizon, via: "assistant" } });
   const place = classifyTask(updated, windows);
   return {
@@ -318,7 +320,7 @@ export async function createAssistantTask(
   userId: string,
   input: {
     title: string;
-    horizon?: Exclude<HorizonName, "past"> | null;
+    horizon?: Exclude<HorizonName, "past" | "waiting"> | null;
     bucketName?: string | null;
     estimateMinutes?: number | null;
     importance?: "low" | "medium" | "high" | null;

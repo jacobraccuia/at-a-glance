@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyDateString, classifyInstant, endOfNextCalendarWeek, horizonWindows } from "../src/lib/horizons.js";
+import { classifyDateString, classifyInstant, classifyTask, endOfNextCalendarWeek, horizonWindows } from "../src/lib/horizons.js";
 
 describe("horizon windows", () => {
   const windows = horizonWindows("2026-11-24", "UTC", 0);
@@ -19,6 +19,13 @@ describe("horizon windows", () => {
     expect(classifyInstant(new Date("2026-12-05T15:00:00.000Z"), windows)).toBe("nextWeek");
     expect(classifyInstant(new Date("2026-12-06T15:00:00.000Z"), windows)).toBe("later");
     expect(classifyInstant(null, windows)).toBe("later");
+  });
+
+  it("puts a task someone else holds in Waiting, whatever its date", () => {
+    const attentionDate = new Date("2026-11-24T15:00:00.000Z");
+    expect(classifyTask({ attentionDate, waitingOn: "Sam" }, windows)).toBe("waiting");
+    expect(classifyTask({ attentionDate, waitingOn: "  " }, windows)).toBe("today");
+    expect(classifyTask({ attentionDate, waitingOn: null }, windows)).toBe("today");
   });
 
   it("classifies occurrence calendar days the same way", () => {
