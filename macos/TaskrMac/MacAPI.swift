@@ -3,15 +3,23 @@ import Foundation
 enum MacAPIError: LocalizedError {
     case message(String)
     case http(Int, String)
+    /// The request never reached the server.
+    case offline
 
     var status: Int? {
         if case .http(let code, _) = self { return code }
         return nil
     }
 
+    var isOffline: Bool {
+        if case .offline = self { return true }
+        return false
+    }
+
     var errorDescription: String? {
         switch self {
         case .message(let text), .http(_, let text): return text
+        case .offline: return "No connection."
         }
     }
 }
@@ -115,7 +123,7 @@ final class MacAPI {
             if error.code == .timedOut {
                 throw MacAPIError.message("The server didn’t answer. Try again.")
             }
-            throw MacAPIError.message("No connection.")
+            throw MacAPIError.offline
         }
     }
 

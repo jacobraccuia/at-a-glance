@@ -34,8 +34,27 @@ enum MacDisk {
         now.timeIntervalSince(savedAt) > staleAfter
     }
 
+    /// A typed add that could not reach the server. Sent when the connection returns.
+    struct QueuedCapture: Codable, Equatable {
+        var ids: [String]
+        var text: String
+        var bucketId: String?
+    }
+
+    static func saveOutbox(_ items: [QueuedCapture]) {
+        if items.isEmpty {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("outbox.json"))
+        } else {
+            write(items, name: "outbox.json")
+        }
+    }
+
+    static func loadOutbox() -> [QueuedCapture] {
+        load([QueuedCapture].self, name: "outbox.json") ?? []
+    }
+
     static func clearBoards() {
-        for name in ["board-today.json", "board-all.json"] {
+        for name in ["board-today.json", "board-all.json", "outbox.json"] {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
     }

@@ -230,12 +230,14 @@ final class MacModel: ObservableObject {
         hideFinished = UserDefaults.standard.bool(forKey: "taskr.hideFinished")
         if let saved = MacDisk.loadAccount() {
             user = saved
+            restoreOutbox()
         }
         do {
             let fresh: MacUser = try await api.get("auth/me")
             keep(fresh)
         } catch {
             if (error as? MacAPIError)?.status == 401 {
+                resetOutbox()
                 MacDisk.clear()
                 user = nil
                 tasks = []
@@ -251,7 +253,10 @@ final class MacModel: ObservableObject {
     }
 
     private func keep(_ account: MacUser) {
-        if MacDisk.loadAccount()?.id != account.id { MacDisk.clearBoards() }
+        if MacDisk.loadAccount()?.id != account.id {
+            resetOutbox()
+            MacDisk.clearBoards()
+        }
         user = account
         MacDisk.saveAccount(account)
     }
@@ -296,6 +301,7 @@ final class MacModel: ObservableObject {
         try? await api.discard("auth/logout")
         HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
         GlanceStore.clear()
+        resetOutbox()
         MacDisk.clear()
         Task { await MacAlerts.clear() }
         user = nil
@@ -470,6 +476,7 @@ final class MacModel: ObservableObject {
             }
             error = nil
             await refreshGlance()
+            await flushOutbox()
         } catch {
             if tasks.isEmpty, let snap = MacDisk.loadSnap(view: list.rawValue) {
                 apply(snap)
@@ -648,13 +655,61 @@ final class MacModel: ObservableObject {
             noteLanding(created.map { $0.horizon ?? "later" })
             error = nil
             await reload()
+        } catch let error as MacAPIError where error.isOffline {
+            // No connection: keep the row, save it, send it when we are back online.
+            outbox.append(MacDisk.QueuedCapture(ids: ids, text: trimmed, bucketId: bucketId))
+            MacDisk.saveOutbox(outbox)
+            self.error = nil
         } catch {
             dropAdds(ids)
             self.error = error.localizedDescription
         }
     }
 
-    private func stageAdds(_ text: String, bucketId: String? = nil) -> [String] {
+    /// Adds that could not reach the server. They stay on screen and on disk until sent.
+    private var outbox: [MacDisk.QueuedCapture] = MacDisk.loadOutbox()
+    private var flushing = false
+
+    /// Put saved offline adds back on screen after a relaunch.
+    private func restoreOutbox() {
+        for item in outbox where !localAdds.contains(where: { item.ids.contains($0.id) }) {
+            _ = stageAdds(item.text, bucketId: item.bucketId, ids: item.ids)
+        }
+    }
+
+    /// Different account or signed out: queued adds must not go to someone else.
+    private func resetOutbox() {
+        dropAdds(outbox.flatMap(\.ids))
+        outbox = []
+        MacDisk.saveOutbox([])
+    }
+
+    /// Send queued adds in order. Stops at the first connection failure.
+    /// A server refusal drops that add so it cannot block the rest.
+    private func flushOutbox() async {
+        guard !flushing, !outbox.isEmpty, user != nil else { return }
+        flushing = true
+        defer { flushing = false }
+        struct Body: Encodable { let text: String; let addToToday: Bool; let bucketId: String? }
+        var sent = false
+        while let item = outbox.first {
+            do {
+                let created: [MacCaptured] = try await api.post("tasks/quick-capture", body: Body(text: item.text, addToToday: true, bucketId: item.bucketId))
+                commitAdds(item.ids, server: created)
+                sent = true
+            } catch let error as MacAPIError where error.status.map({ $0 >= 500 }) ?? true {
+                // Offline, timed out, or a server error: keep it and try again later.
+                break
+            } catch {
+                dropAdds(item.ids)
+            }
+            outbox.removeFirst()
+            MacDisk.saveOutbox(outbox)
+        }
+        if sent { await reload() }
+    }
+
+    private func stageAdds(_ text: String, bucketId: String? = nil, ids reuse: [String]? = nil) -> [String] {
         let lines = text
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -663,8 +718,8 @@ final class MacModel: ObservableObject {
         let now = ISO.string(Date())
         var ids: [String] = []
         var made: [MacLocalAdd] = []
-        for title in titles {
-            let id = "local-\(UUID().uuidString)"
+        for (index, title) in titles.enumerated() {
+            let id = reuse?.indices.contains(index) == true ? reuse![index] : "local-\(UUID().uuidString)"
             ids.append(id)
             var task = MacTask(id: id, title: title, status: "active")
             task.bucketId = bucketId
