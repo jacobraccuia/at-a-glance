@@ -198,8 +198,7 @@ describe("Phase 1 core flows", () => {
     // deterministic, free, and fast. Confirms the *route's* handling of a
     // suggestion (bucket resolution, date math, origin tagging) is correct,
     // independent of whatever the real model would say.
-    const spy = vi.spyOn(intentParser, "parseMultiCaptureText").mockResolvedValue([
-      {
+    const spy = vi.spyOn(intentParser, "parseCaptureText").mockResolvedValue({
         cleanTitle: "Drop off the package",
         bucketName: "Errands",
         importance: "high",
@@ -208,8 +207,7 @@ describe("Phase 1 core flows", () => {
         dateKind: "hard",
         dateDaysFromNow: 3,
         timeMinutes: null,
-      },
-    ]);
+      });
 
     try {
       const res = await agent.post("/api/tasks/quick-capture").send({ text: "drop off the package by friday, 15 min" });
@@ -231,8 +229,7 @@ describe("Phase 1 core flows", () => {
   });
 
   it("quick capture repeats on the 2nd Friday of each month even when the model reads a one-off", async () => {
-    const spy = vi.spyOn(intentParser, "parseMultiCaptureText").mockResolvedValue([
-      {
+    const spy = vi.spyOn(intentParser, "parseCaptureText").mockResolvedValue({
         cleanTitle: "UPDATE PLUGINS",
         bucketName: null,
         importance: null,
@@ -245,8 +242,7 @@ describe("Phase 1 core flows", () => {
         repeatWeekday: null,
         repeatWeekOfMonth: null,
         repeatMonthday: null,
-      },
-    ]);
+      });
     try {
       const res = await agent
         .post("/api/tasks/quick-capture")
@@ -290,8 +286,7 @@ describe("Phase 1 core flows", () => {
   });
 
   it("a named day wins over the Today default", async () => {
-    const spy = vi.spyOn(intentParser, "parseMultiCaptureText").mockResolvedValue([
-      {
+    const spy = vi.spyOn(intentParser, "parseCaptureText").mockResolvedValue({
         cleanTitle: "Call the dentist",
         bucketName: null,
         importance: null,
@@ -300,8 +295,7 @@ describe("Phase 1 core flows", () => {
         dateKind: "soft",
         dateDaysFromNow: 10,
         timeMinutes: null,
-      },
-    ]);
+      });
 
     try {
       const res = await agent
@@ -319,45 +313,29 @@ describe("Phase 1 core flows", () => {
     }
   });
 
-  it("quick-capture splits a multi-task dump into separate tasks, each with its own fields", async () => {
-    const spy = vi.spyOn(intentParser, "parseMultiCaptureText").mockResolvedValue([
-      {
-        cleanTitle: "Call mom",
-        bucketName: null,
-        importance: null,
-        estimateMinutes: null,
-        waitingOn: null,
-        dateKind: "none",
-        dateDaysFromNow: null,
-        timeMinutes: null,
-      },
-      {
-        cleanTitle: "Pay rent",
-        bucketName: null,
-        importance: "high",
-        estimateMinutes: null,
-        waitingOn: null,
-        dateKind: "hard",
-        dateDaysFromNow: 2,
-        timeMinutes: null,
-      },
-      {
-        cleanTitle: "Email John about the proposal",
-        bucketName: null,
-        importance: null,
-        estimateMinutes: 20,
-        waitingOn: null,
-        dateKind: "none",
-        dateDaysFromNow: null,
-        timeMinutes: null,
-      },
-    ]);
+  it("quick-capture splits a multi-line list into separate tasks, each with its own fields", async () => {
+    const blank = {
+      bucketName: null,
+      importance: null,
+      estimateMinutes: null,
+      waitingOn: null,
+      dateKind: "none" as const,
+      dateDaysFromNow: null,
+      timeMinutes: null,
+    };
+    const byLine: Record<string, intentParser.CaptureIntent> = {
+      "call mom": { ...blank, cleanTitle: "Call mom" },
+      "pay rent by thursday": { ...blank, cleanTitle: "Pay rent", importance: "high", dateKind: "hard", dateDaysFromNow: 2 },
+      "email John about the proposal (20 min)": { ...blank, cleanTitle: "Email John about the proposal", estimateMinutes: 20 },
+    };
+    const spy = vi.spyOn(intentParser, "parseCaptureText").mockImplementation(async (line) => byLine[line] ?? null);
 
     try {
       const res = await agent
         .post("/api/tasks/quick-capture")
-        .send({ text: "call mom, pay rent by thursday, and email John about the proposal (20 min)", addToToday: false });
+        .send({ text: "- call mom\n- pay rent by thursday\n- email John about the proposal (20 min)", addToToday: false });
       expect(res.status).toBe(201);
+      expect(spy).toHaveBeenCalledTimes(3);
       expect(res.body).toHaveLength(3);
       expect(res.body.map((t: { title: string }) => t.title)).toEqual([
         "Call mom",
@@ -376,6 +354,29 @@ describe("Phase 1 core flows", () => {
       expect(res.body[0].status).toBe("captured");
       expect(res.body[0].horizon).toBe("later");
       expect(res.body[2].horizon).toBe("later");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("quick-capture keeps one line with 'and' in it as one task", async () => {
+    const spy = vi.spyOn(intentParser, "parseCaptureText").mockResolvedValue({
+      cleanTitle: "Edit contract and email Brittany",
+      bucketName: null,
+      importance: null,
+      estimateMinutes: null,
+      waitingOn: null,
+      dateKind: "none",
+      dateDaysFromNow: null,
+      timeMinutes: null,
+    });
+    try {
+      const res = await agent.post("/api/tasks/quick-capture").send({ text: "edit contract and email brittany", addToToday: true });
+      expect(res.status).toBe(201);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][0]).toBe("edit contract and email brittany");
+      expect(res.body).toHaveLength(1);
+      expect(res.body[0].title).toBe("Edit contract and email Brittany");
     } finally {
       spy.mockRestore();
     }

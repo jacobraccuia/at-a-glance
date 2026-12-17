@@ -116,6 +116,11 @@ fallback when no API key is configured or the call fails/times out):
         bad split happens via the normal editable task list (swipe, Details
         panel, inline rename), by explicit user choice over adding a
         blocking confirmation screen.
+  - [x] Later change: the model no longer decides how many tasks there
+        are. One line is one task, even with "and" or commas in it
+        ("edit contract and email brittany" stays whole). Only separate
+        lines or semicolons make a list (`splitCaptureText`), list markers
+        are dropped, and each item is read by `parseCaptureText` on its own.
 
 **Conversational assistant (the real product surface — not a dictation bar):**
 - [x] `AssistantConversation` / `AssistantMessage` models + migration; chat

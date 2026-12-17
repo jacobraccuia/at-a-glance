@@ -16,7 +16,8 @@ import {
   dateAtMinutes,
   startOfDayInTimeZone,
 } from "../lib/timezone.js";
-import { parseMultiCaptureText, type CaptureIntent } from "../lib/assistant/intentParser.js";
+import { parseCaptureText, type CaptureIntent } from "../lib/assistant/intentParser.js";
+import { splitCaptureText } from "../lib/tasks/captureSplit.js";
 import { bucketIdsByName } from "../lib/bucketFilter.js";
 import {
   classifyDateString,
@@ -175,11 +176,6 @@ const quickCaptureSchema = z.object({
   bucketId: z.string().min(1).max(80).nullish(),
 });
 
-// Safety cap on the deterministic (no-AI) newline-split fallback. The AI
-// path is already capped at 20 by MultiCaptureSchema; this keeps the
-// no-API-key path from turning one giant paste into hundreds of tasks.
-const MAX_FALLBACK_LINES = 20;
-
 interface QuickCaptureTaskData {
   userId: string;
   title: string;
@@ -280,33 +276,18 @@ tasksRouter.post("/quick-capture", async (req, res) => {
   const bucketNames = buckets.map((b) => b.name);
   const lessons = await listBucketLessons(userId);
 
-  // The model decides whether this is one task or several (and extracts
-  // structured fields for each). If AI assistance is unavailable, fall
-  // back to a purely deterministic split: one task per non-empty line.
-  // A single line with no newlines just becomes one task, identical to
-  // the original Phase 1 behavior -- zero regression for that case.
-  const multiIntent = await parseMultiCaptureText(text, {
+  // How many tasks this is gets decided by the text itself, not the model:
+  // one line is one task, even with "and" in it. Separate lines or
+  // semicolons make a list. The model then reads each item on its own.
+  const rawItems = splitCaptureText(text);
+  const parseContext = {
     todayISO,
     todayWeekday,
     upcomingWeekdayOffsets: getUpcomingWeekdayOffsets(todayISO),
     bucketNames,
     lessons,
-  });
-
-  let rawItems: string[];
-  let intents: (CaptureIntent | null)[];
-  if (multiIntent) {
-    rawItems = multiIntent.map((intent) => intent.cleanTitle.trim() || text);
-    intents = multiIntent;
-  } else {
-    rawItems = text
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(0, MAX_FALLBACK_LINES);
-    if (rawItems.length === 0) rawItems = [text];
-    intents = rawItems.map(() => null);
-  }
+  };
+  const intents: (CaptureIntent | null)[] = await Promise.all(rawItems.map((item) => parseCaptureText(item, parseContext)));
 
   const windows = horizonWindows(todayISO, tz, clock.weekStartsOn);
   const createdTasks = [];
@@ -315,10 +296,7 @@ tasksRouter.post("/quick-capture", async (req, res) => {
     const addToToday = parsed.data.addToToday !== false;
     const requested = parsed.data.bucketId ?? undefined;
     const openBucket = requested && buckets.some((bucket) => bucket.id === requested) ? requested : undefined;
-    // The words the person typed for this item. With several AI-split items
-    // the per-item words are gone, so only the AI's repeat fields count there.
-    const typed = intents[i] ? (rawItems.length === 1 ? text : null) : rawItems[i];
-    const repeat = captureRepeat(typed, intents[i]);
+    const repeat = captureRepeat(rawItems[i], intents[i]);
     const data = buildQuickCaptureData(userId, rawItems[i], intents[i], addToToday, todayISO, tz, buckets, lessons, home.id, openBucket);
     if (repeat) {
       // A repeating task shows up on its days, not as a dated one-off.
