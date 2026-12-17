@@ -131,7 +131,9 @@ jobs:
     name: iPhone build
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
+    # Intel Mac runners. The Apple-silicon ones (macos-26) often had no free
+    # machine, so GitHub gave up on the job and every Checks run went red.
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
@@ -158,7 +160,9 @@ jobs:
     name: Mac build
     needs: changes
     if: needs.changes.outputs.macos == 'true'
-    runs-on: macos-26
+    # Intel Mac runners. The Apple-silicon ones (macos-26) often had no free
+    # machine, so GitHub gave up on the job and every Checks run went red.
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
