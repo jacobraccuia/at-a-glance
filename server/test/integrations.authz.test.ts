@@ -56,8 +56,18 @@ describe("integration authorization", () => {
         providerObjectId: "mtg_authz_1",
         processingState: "processed",
         eligibleTitle: "Publisher sync",
+        meetingNotes: ["Royalty report moves to quarterly"],
       },
     });
+
+    const ownNotes = await agentA.get("/api/integrations/meeting-notes");
+    expect(ownNotes.status).toBe(200);
+    expect(ownNotes.body).toEqual([
+      expect.objectContaining({ sourceId: source.id, title: "Publisher sync", notes: ["Royalty report moves to quarterly"] }),
+    ]);
+    const foreignNotes = await agentB.get("/api/integrations/meeting-notes");
+    expect(foreignNotes.status).toBe(200);
+    expect(foreignNotes.body).toEqual([]);
     const candidate = await prisma.candidate.create({
       data: {
         userId: regA.body.id,

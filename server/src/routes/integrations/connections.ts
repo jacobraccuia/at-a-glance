@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client.js";
 import { requireAuth } from "../../middleware/requireAuth.js";
 import {
@@ -315,6 +316,35 @@ connectionsRouter.get("/candidates", async (req, res) => {
     });
   }
   res.json(out);
+});
+
+/** Notes from recent meetings: what was said that is worth remembering but is not a task. */
+connectionsRouter.get("/meeting-notes", async (req, res) => {
+  const userId = req.session.userId!;
+  const sources = await prisma.sourceRecord.findMany({
+    where: {
+      connection: { userId },
+      processingState: "processed",
+      exclusionState: null,
+      meetingNotes: { not: Prisma.DbNull },
+    },
+    orderBy: [{ startedAt: "desc" }, { updatedAt: "desc" }],
+    take: 20,
+    select: { id: true, eligibleTitle: true, startedAt: true, meetingNotes: true, connection: { select: { provider: true } } },
+  });
+  res.json(
+    sources
+      .map((source) => ({
+        sourceId: source.id,
+        provider: source.connection.provider,
+        title: source.eligibleTitle,
+        startedAt: source.startedAt,
+        notes: Array.isArray(source.meetingNotes)
+          ? source.meetingNotes.filter((note): note is string => typeof note === "string")
+          : [],
+      }))
+      .filter((source) => source.notes.length > 0)
+  );
 });
 
 connectionsRouter.get("/:id/sources", async (req, res) => {

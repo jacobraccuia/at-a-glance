@@ -562,6 +562,8 @@ model SourceRecord {
   sourceLink       String?
   startedAt        DateTime?
   eligibleTitle    String?
+  /// Non-task mentions from the meeting: decisions, ideas, FYIs.
+  meetingNotes     Json?
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
 
