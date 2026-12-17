@@ -212,12 +212,7 @@ struct MacMeetings: View {
                     if let quote = candidate.evidence?.quote {
                         Text(quote).font(.caption).foregroundStyle(palette.muted)
                     }
-                    HStack {
-                        Button("Add to tasks") { Task { await decide(candidate.id, "publish") } }
-                        Button("Completed") { Task { await decide(candidate.id, "complete") } }
-                        Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
-                        Button("Dismiss") { Task { await decide(candidate.id, "dismiss") } }
-                    }
+                    MacReviewActions(addLabel: "Add to tasks") { action in Task { await decide(candidate.id, action) } }
                 }
                 .padding(8)
                 .background(palette.surface)
@@ -413,20 +408,17 @@ struct MacMeetings: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
-        let leaves = action == "dismiss" || action == "keep_restricted" || action == "complete"
-        let snapshot = candidates
-        if leaves {
-            candidates.removeAll { $0.id == id }
-        }
+        // Every choice takes the card off the list, so drop it now and put just that card back if the server says no.
+        guard let index = candidates.firstIndex(where: { $0.id == id }) else { return }
+        let removed = candidates.remove(at: index)
         do {
             try await model.api.postVoid(
                 "integrations/candidates/\(id)/decide",
                 body: DecideMacBody(action: action)
             )
             await model.reload()
-            if !leaves { await load() }
         } catch {
-            if leaves { candidates = snapshot }
+            if !candidates.contains(where: { $0.id == id }) { candidates.insert(removed, at: min(index, candidates.count)) }
             self.error = error.localizedDescription
         }
     }
@@ -462,12 +454,7 @@ struct MacPendingSheet: View {
                             if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                                 Text(next).font(.caption).foregroundStyle(palette.muted)
                             }
-                            HStack {
-                                Button("Add") { Task { await decide(candidate.id, "publish") } }
-                                Button("Completed") { Task { await decide(candidate.id, "complete") } }
-                                Button("Keep private") { Task { await decide(candidate.id, "keep_restricted") } }
-                                Button("Dismiss") { Task { await decide(candidate.id, "dismiss") } }
-                            }
+                            MacReviewActions(addLabel: "Add") { action in Task { await decide(candidate.id, action) } }
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -493,17 +480,14 @@ struct MacPendingSheet: View {
     }
 
     private func decide(_ id: String, _ action: String) async {
-        let leaves = action == "dismiss" || action == "keep_restricted" || action == "complete"
-        let snapshot = items
-        if leaves {
-            items.removeAll { $0.id == id }
-        }
+        // Every choice takes the card off the list, so drop it now and put just that card back if the server says no.
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        let removed = items.remove(at: index)
         do {
             try await model.api.postVoid("integrations/candidates/\(id)/decide", body: DecideMacBody(action: action))
             await onChange()
-            if !leaves { await load() }
         } catch {
-            if leaves { items = snapshot }
+            if !items.contains(where: { $0.id == id }) { items.insert(removed, at: min(index, items.count)) }
             self.error = error.localizedDescription
         }
     }
@@ -870,3 +854,45 @@ private final class MacInboxAnchor: NSObject, ASWebAuthenticationPresentationCon
     }
 }
 private struct DecideMacBody: Encodable { let action: String }
+
+/// Add / Completed / Keep private / Dismiss, each in its own color.
+private struct MacReviewActions: View {
+    let addLabel: String
+    let decide: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(addLabel) { decide("publish") }
+                .buttonStyle(MacReviewActionStyle(fill: Self.add))
+            Button("Completed") { decide("complete") }
+                .buttonStyle(MacReviewActionStyle(fill: Self.completed))
+            Button("Keep private") { decide("keep_restricted") }
+                .buttonStyle(MacReviewActionStyle(fill: Self.keepPrivate))
+            Button("Dismiss") { decide("dismiss") }
+                .buttonStyle(MacReviewActionStyle(fill: Self.dismiss))
+        }
+    }
+
+    // Fixed colors, dark enough that white text stays readable on every theme.
+    static let add = Color(red: 0.145, green: 0.388, blue: 0.922)          // #2563EB blue
+    static let completed = Color(red: 0.082, green: 0.502, blue: 0.239)    // #15803D green
+    static let keepPrivate = Color(red: 0.486, green: 0.227, blue: 0.929)  // #7C3AED purple
+    static let dismiss = Color(red: 0.725, green: 0.110, blue: 0.110)      // #B91C1C red
+}
+
+/// Filled pill with white text, so the label never inherits a dark ink color.
+private struct MacReviewActionStyle: ButtonStyle {
+    let fill: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.vertical, 5)
+            .padding(.horizontal, 12)
+            .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
