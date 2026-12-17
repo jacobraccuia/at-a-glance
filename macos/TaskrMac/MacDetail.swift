@@ -297,8 +297,9 @@ struct MacDetail: View {
             if repeatReady {
                 let _: MacTask = try await model.api.patch("tasks/\(task.id)", body: repeatBody)
             }
-            await model.reload()
+            // Close first; the board refreshes behind it.
             onDone()
+            Task { await model.reload() }
         } catch {
             self.error = error.localizedDescription
         }

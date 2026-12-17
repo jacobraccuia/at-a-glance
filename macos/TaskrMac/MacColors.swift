@@ -58,11 +58,11 @@ struct MacColors: Equatable {
         if light {
             return MacColors(
                 bg: Color(rgb: bottom),
-                surface: mix(bottom, (1, 1, 1), towardB: 0.72),
+                surface: mix(bottom, (1, 1, 1), towardB: 0.84),
                 ink: Color(red: 0.133, green: 0.137, blue: 0.18),
-                muted: Color(red: 0.133, green: 0.137, blue: 0.18).opacity(0.6),
+                muted: Color(red: 0.133, green: 0.137, blue: 0.18).opacity(0.68),
                 accent: Color(rgb: accent),
-                border: mix(bottom, (0, 0, 0), towardB: 0.08),
+                border: mix(bottom, (0, 0, 0), towardB: 0.12),
                 success: Color(red: 0.247, green: 0.604, blue: 0.42),
                 danger: Color(red: 0.706, green: 0.314, blue: 0.361),
                 bgTop: Color(rgb: top)
@@ -70,11 +70,11 @@ struct MacColors: Equatable {
         }
         return MacColors(
             bg: Color(rgb: bottom),
-            surface: mix(bottom, (1, 1, 1), towardB: 0.06),
+            surface: mix(bottom, (1, 1, 1), towardB: 0.115),
             ink: Color(red: 0.945, green: 0.949, blue: 0.973),
-            muted: Color(red: 0.886, green: 0.898, blue: 0.973).opacity(0.6),
+            muted: Color(red: 0.886, green: 0.898, blue: 0.973).opacity(0.74),
             accent: Color(rgb: accent),
-            border: mix(bottom, (1, 1, 1), towardB: 0.1),
+            border: mix(bottom, (1, 1, 1), towardB: 0.16),
             success: Color(red: 0.549, green: 0.851, blue: 0.671),
             danger: Color(red: 0.941, green: 0.639, blue: 0.682),
             bgTop: Color(rgb: top),
@@ -82,7 +82,7 @@ struct MacColors: Equatable {
             onAccent: Color(red: 0.082, green: 0.086, blue: 0.165),
             amber: Color(red: 0.89, green: 0.749, blue: 0.549),
             lilac: Color(red: 0.812, green: 0.682, blue: 0.902),
-            chip: Color.white.opacity(0.08)
+            chip: Color.white.opacity(0.1)
         )
     }
 

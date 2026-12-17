@@ -117,13 +117,27 @@ struct SkyBackdrop: View {
             RadialGradient(colors: [palette.accent.opacity(0.12), .clear], center: .top, startRadius: 0, endRadius: 420)
             if palette.isDark {
                 Canvas { context, size in
-                    let stars: [(CGFloat, CGFloat, CGFloat)] = [
-                        (0.12, 0.08, 1.1), (0.78, 0.05, 0.9), (0.63, 0.14, 1.2), (0.33, 0.04, 0.9),
-                        (0.9, 0.2, 0.8), (0.06, 0.24, 0.8), (0.48, 0.3, 0.7),
+                    // Few, varied stars in the upper sky. The bright ones get a faint halo
+                    // so they read as stars, not specks of dust.
+                    let stars: [(x: CGFloat, y: CGFloat, r: CGFloat, a: Double)] = [
+                        (0.12, 0.07, 1.3, 0.75), (0.81, 0.05, 1.0, 0.55), (0.64, 0.13, 1.6, 0.85),
+                        (0.34, 0.035, 0.9, 0.45), (0.92, 0.19, 0.8, 0.4), (0.05, 0.22, 0.9, 0.45),
+                        (0.47, 0.27, 0.7, 0.35), (0.24, 0.16, 0.7, 0.35), (0.73, 0.31, 0.8, 0.3),
                     ]
-                    for (x, y, r) in stars {
-                        let rect = CGRect(x: x * size.width, y: y * size.height, width: r * 2, height: r * 2)
-                        context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.35)))
+                    for star in stars {
+                        let c = CGPoint(x: star.x * size.width, y: star.y * size.height)
+                        if star.r >= 1.3 {
+                            let halo = star.r * 5
+                            context.fill(
+                                Path(ellipseIn: CGRect(x: c.x - halo, y: c.y - halo, width: halo * 2, height: halo * 2)),
+                                with: .radialGradient(
+                                    Gradient(colors: [.white.opacity(star.a * 0.22), .clear]),
+                                    center: c, startRadius: 0, endRadius: halo
+                                )
+                            )
+                        }
+                        let rect = CGRect(x: c.x - star.r, y: c.y - star.r, width: star.r * 2, height: star.r * 2)
+                        context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(star.a)))
                     }
                 }
                 .allowsHitTesting(false)

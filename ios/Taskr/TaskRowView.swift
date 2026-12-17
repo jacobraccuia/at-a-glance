@@ -167,7 +167,7 @@ struct TaskRowView: View {
                 } label: {
                     Image(systemName: isDone || poof ? "checkmark.circle.fill" : "circle")
                         .font(.title2.weight(.light))
-                        .foregroundStyle(isDone || poof ? palette.success : palette.muted.opacity(0.7))
+                        .foregroundStyle(isDone || poof ? palette.success : palette.muted)
                         .frame(width: 32, height: 32)
                         .scaleEffect(poof ? 1.15 : 1)
                 }
@@ -197,19 +197,10 @@ struct TaskRowView: View {
             )
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 11)
+        .padding(.vertical, 9)
         .background { DoneWash(on: poof) }
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(alignment: .leading) {
-            if isOverdue {
-                Capsule()
-                    .fill(Color(red: 0.73, green: 0.38, blue: 0.36))
-                    .frame(width: 4)
-                    .padding(.vertical, 10)
-                    .padding(.leading, 3)
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(poof ? palette.success.opacity(0.28) : palette.border))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(edge))
         .offset(y: poof ? -8 : 0)
         .animation(.easeOut(duration: 0.55), value: poof)
         .overlay { if poof { SparkleBurst(moving: !fading).allowsHitTesting(false) } }
@@ -217,6 +208,11 @@ struct TaskRowView: View {
 
     private var isOverdue: Bool {
         DueMark.task(task, zone: model.user?.timezone)
+    }
+
+    /// Late cards get a soft rose edge that follows the rounded corners.
+    private var edge: Color {
+        poof ? palette.success.opacity(0.28) : isOverdue && !isDone ? palette.danger.opacity(0.5) : palette.border
     }
 
     private var hasMeta: Bool {
@@ -277,15 +273,10 @@ struct TaskRowView: View {
         .font(.caption2)
     }
 
-    private var late: Color { Color(red: 0.73, green: 0.38, blue: 0.36) }
+
 
     private func latePill(_ text: String) -> some View {
-        Text(text)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(late)
-            .clipShape(Capsule())
+        pill(text, tint: palette.danger)
     }
 
     /// Filled, no outline. Plain pills are quiet; tinted ones take their color.
@@ -294,7 +285,7 @@ struct TaskRowView: View {
             .fontWeight(.medium)
             .foregroundStyle(tint ?? palette.muted)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.vertical, 2)
             .background(tint.map { $0.opacity(0.14) } ?? palette.chip)
             .clipShape(Capsule())
     }
@@ -317,7 +308,7 @@ struct TaskRowView: View {
             .fontWeight(.medium)
             .foregroundStyle(ink)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.vertical, 2)
             .background(fill)
             .clipShape(Capsule())
     }
@@ -531,11 +522,11 @@ struct OccurrenceRowView: View {
                 Text(occurrence.task?.title ?? "Recurring")
                 if isOverdue {
                     Text("Overdue")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.danger)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 2)
-                        .background(Color(red: 0.73, green: 0.38, blue: 0.36))
+                        .background(palette.danger.opacity(0.14))
                         .clipShape(Capsule())
                 }
                 if let dueLabel {
@@ -553,25 +544,20 @@ struct OccurrenceRowView: View {
             Spacer()
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 11)
+        .padding(.vertical, 9)
         .background { DoneWash(on: poof) }
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(alignment: .leading) {
-            if isOverdue {
-                Capsule()
-                    .fill(Color(red: 0.73, green: 0.38, blue: 0.36))
-                    .frame(width: 4)
-                    .padding(.vertical, 10)
-                    .padding(.leading, 3)
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(poof ? palette.success.opacity(0.28) : palette.border))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(edge))
         .overlay { if poof { SparkleBurst(moving: !fading).allowsHitTesting(false) } }
         .modifier(CollapseIfFading(fading: fading))
     }
 
     private var isOverdue: Bool {
         DueMark.occurrence(occurrence, zone: model.user?.timezone)
+    }
+
+    private var edge: Color {
+        poof ? palette.success.opacity(0.28) : isOverdue ? palette.danger.opacity(0.5) : palette.border
     }
 
     private var dueLabel: String? {

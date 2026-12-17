@@ -38,12 +38,12 @@
 
 :root[data-tone="dark"] {
   --ink: #f1f2f8;
-  --muted: rgba(226, 229, 248, 0.6);
+  --muted: rgba(226, 229, 248, 0.74);
   --surface: color-mix(in srgb, var(--bg) 90%, #ffffff);
-  --card: rgba(255, 255, 255, 0.06);
-  --card-line: rgba(255, 255, 255, 0.08);
+  --card: rgba(255, 255, 255, 0.105);
+  --card-line: rgba(255, 255, 255, 0.13);
   --glass: color-mix(in srgb, var(--bg) 92%, transparent);
-  --chip: rgba(255, 255, 255, 0.08);
+  --chip: rgba(255, 255, 255, 0.1);
   --border: rgba(255, 255, 255, 0.1);
   --ring: color-mix(in srgb, var(--accent) 45%, transparent);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -59,10 +59,10 @@
 
 :root[data-tone="light"] {
   --ink: #22232e;
-  --muted: rgba(34, 35, 46, 0.6);
+  --muted: rgba(34, 35, 46, 0.68);
   --surface: color-mix(in srgb, var(--bg) 25%, #ffffff);
-  --card: rgba(255, 255, 255, 0.62);
-  --card-line: rgba(0, 0, 0, 0.06);
+  --card: rgba(255, 255, 255, 0.78);
+  --card-line: rgba(0, 0, 0, 0.09);
   --glass: color-mix(in srgb, var(--bg) 90%, transparent);
   --chip: rgba(0, 0, 0, 0.055);
   --border: rgba(0, 0, 0, 0.09);
@@ -103,7 +103,7 @@
   transition: background-color 2s linear;
 }
 
-/* A few quiet stars on dark skies, a soft glow on every sky. */
+/* Stars on dark skies, a soft glow on every sky. */
 :root[data-tone] body::before {
   background:
     radial-gradient(800px 420px at 50% -120px, var(--bg-glow), transparent 70%),
@@ -115,13 +115,19 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
+  /* Few, varied stars; the bright ones carry a faint halo so they read as stars, not dust. */
   background:
-    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.4), transparent 60%),
-    radial-gradient(1px 1px at 78% 9%, rgba(255, 255, 255, 0.35), transparent 60%),
-    radial-gradient(1.2px 1.2px at 63% 27%, rgba(255, 255, 255, 0.25), transparent 60%),
-    radial-gradient(1px 1px at 33% 6%, rgba(255, 255, 255, 0.3), transparent 60%),
-    radial-gradient(1px 1px at 90% 34%, rgba(255, 255, 255, 0.2), transparent 60%),
-    radial-gradient(1px 1px at 6% 41%, rgba(255, 255, 255, 0.2), transparent 60%);
+    radial-gradient(circle at 64% 13%, rgba(255, 255, 255, 0.85) 0 1.4px, transparent 2.2px),
+    radial-gradient(circle at 64% 13%, rgba(255, 255, 255, 0.17), transparent 8px),
+    radial-gradient(circle at 12% 7%, rgba(255, 255, 255, 0.75) 0 1.2px, transparent 2.0px),
+    radial-gradient(circle at 12% 7%, rgba(255, 255, 255, 0.15), transparent 7px),
+    radial-gradient(circle at 81% 5%, rgba(255, 255, 255, 0.55) 0 1px, transparent 1.8px),
+    radial-gradient(circle at 34% 3.5%, rgba(255, 255, 255, 0.45) 0 0.9px, transparent 1.7px),
+    radial-gradient(circle at 92% 19%, rgba(255, 255, 255, 0.4) 0 0.8px, transparent 1.6px),
+    radial-gradient(circle at 5% 22%, rgba(255, 255, 255, 0.45) 0 0.9px, transparent 1.7px),
+    radial-gradient(circle at 47% 27%, rgba(255, 255, 255, 0.35) 0 0.7px, transparent 1.5px),
+    radial-gradient(circle at 24% 16%, rgba(255, 255, 255, 0.35) 0 0.7px, transparent 1.5px),
+    radial-gradient(circle at 73% 31%, rgba(255, 255, 255, 0.3) 0 0.8px, transparent 1.6px);
 }
 
 /* ---------- Type ---------- */
@@ -157,6 +163,11 @@
   margin-bottom: 10px;
 }
 
+/* Tighter header so the list starts sooner. */
+:root[data-tone] .board-title-row {
+  gap: 14px;
+}
+
 /* ---------- Header buttons ---------- */
 
 :root[data-tone] .header-profile {
@@ -182,7 +193,7 @@
 /* ---------- Task cards ---------- */
 
 :root[data-tone] .task-list {
-  gap: 9px;
+  gap: 7px;
 }
 :root[data-tone] .task-row {
   background: var(--card);
@@ -193,7 +204,7 @@
 }
 :root[data-tone] .swipe-content {
   background: transparent;
-  padding: 12px 14px;
+  padding: 10px 14px;
 }
 /* While swiping, the card needs to cover the colored action behind it. */
 :root[data-tone] .swipe-content[style*="translateX("]:not([style*="translateX(0px)"]) {
