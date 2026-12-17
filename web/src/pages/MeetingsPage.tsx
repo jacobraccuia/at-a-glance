@@ -397,6 +397,49 @@ export function MeetingsPage() {
           ))}
         </ul>
       </section>
+
+      <MeetingNotes />
     </div>
+  );
+}
+
+interface MeetingNotesEntry {
+  sourceId: string;
+  provider: string;
+  title: string | null;
+  startedAt: string | null;
+  notes: string[];
+}
+
+/** What was said in recent meetings that is worth remembering but is not a task. Read only. */
+function MeetingNotes() {
+  const [entries, setEntries] = useState<MeetingNotesEntry[]>([]);
+  useEffect(() => {
+    api
+      .get<MeetingNotesEntry[]>("/integrations/meeting-notes")
+      .then(setEntries)
+      .catch(() => setEntries([]));
+  }, []);
+  if (entries.length === 0) return null;
+  return (
+    <section className="account-block">
+      <h2>Meeting notes</h2>
+      <p className="muted small">Decisions, ideas, and things mentioned that are not tasks for you.</p>
+      {entries.map((entry) => (
+        <details key={entry.sourceId}>
+          <summary>
+            {entry.title ?? PROVIDER_LABEL[entry.provider] ?? "Meeting"}
+            {entry.startedAt
+              ? ` · ${new Date(entry.startedAt).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}`
+              : ""}
+          </summary>
+          <ul className="small">
+            {entry.notes.map((note, index) => (
+              <li key={index}>{note}</li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </section>
   );
 }

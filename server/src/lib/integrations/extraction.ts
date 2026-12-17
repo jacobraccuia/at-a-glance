@@ -1,7 +1,16 @@
 import { z } from "zod";
 import { createResponse } from "../assistant/live/openaiHttp.js";
 
-export const EXTRACTION_SCHEMA_VERSION = "candidate-v1";
+export const EXTRACTION_SCHEMA_VERSION = "candidate-v2";
+
+/** Trim a list from the model instead of failing the whole meeting when it runs long. */
+function clipList(max: number) {
+  return (items: string[]) =>
+    items
+      .map((item) => item.replace(/\s+/g, " ").trim().slice(0, 300))
+      .filter(Boolean)
+      .slice(0, max);
+}
 
 const candidateSchema = z.object({
   title: z.string().min(1).max(500),
@@ -19,10 +28,14 @@ const candidateSchema = z.object({
   evidenceQuote: z.string().max(1000).nullable(),
   speakerLabel: z.string().max(200).nullable(),
   containsRestrictedHint: z.boolean().optional(),
+  /** Smaller steps or related mentions folded into this one task. */
+  details: z.array(z.string()).transform(clipList(8)).optional(),
 });
 
 const extractionSchema = z.object({
   candidates: z.array(candidateSchema).max(40),
+  /** Things worth remembering that are not tasks for the person: decisions, ideas, FYIs, other people's work. */
+  notes: z.array(z.string()).transform(clipList(25)).optional(),
   coverageNote: z.string().max(500).nullable().optional(),
 });
 
@@ -48,16 +61,21 @@ export async function extractCandidates(input: {
           {
             type: "input_text",
             text: [
-              "Extract concrete follow-through candidates from this meeting, email, or message.",
+              "Read this meeting, email, or message and sort what matters into two lists: tasks and notes.",
               "Return JSON only matching the schema.",
-              "A personal action requires evidence the listed identity accepted or was assigned a concrete next step.",
-              "Return a candidate only when that person has to do it. Omit everyone else's tasks. Omit an action whose point is to talk to, email, or meet with one of the listed identities.",
-              "Presence, proposing, agreeing, or shared we language is not ownership.",
-              "Every candidate must be a real task: one concrete thing the person can do and check off, such as send, write, review, pay, book, fix, or decide something specific.",
-              "Omit ideas, suggestions, and things to consider, think about, explore, or keep in mind. Omit discussion topics, status updates, opinions, habits, and anything already done during the meeting.",
-              "Omit vague intentions with no clear deliverable, such as follow up, circle back, touch base, or look into it, unless the source says exactly what to send or find out.",
-              "Write the title as a short command that starts with a verb, under 10 words. Never put the listed identity's own name in the title.",
-              "When unsure whether something is a real task, leave it out. A few real tasks are better than many weak ones.",
+              "TASKS (candidates): something the listed identity has to go do after this meeting, that they would forget or drop if it were not written down.",
+              "A task needs evidence the listed identity said they would do it or was asked to and accepted. Presence, proposing, agreeing, or shared we language is not ownership.",
+              "Return a task only when that person has to do it. Omit everyone else's tasks. Omit an action whose point is to talk to, email, or meet with one of the listed identities.",
+              "A task is one concrete outcome the person can check off, such as send, write, review, pay, book, fix, or decide something specific.",
+              "ONE TASK PER OUTCOME: when several mentions serve the same deliverable, project, person, or decision, return one task for the outcome and put the smaller steps in details.",
+              "For example, 'send Sam the deck', 'add Q3 numbers to the deck', and 'fix the logo on slide 4' are one task 'Send Sam the updated deck' with the other two as details.",
+              "Never return two tasks that would be done in the same sitting or that one person would naturally write as a single to-do.",
+              "NOTES: put everything else worth remembering in notes instead of tasks. That includes decisions made, ideas and suggestions, things to consider or keep in mind, status updates, numbers and dates mentioned, other people's commitments, and anything already done during the meeting.",
+              "Also put vague intentions in notes, such as follow up, circle back, touch base, or look into it, unless the source says exactly what to send or find out.",
+              "Write each note as one short plain sentence that makes sense on its own a week later. Combine related points into one note. Skip small talk and logistics of the meeting itself.",
+              "When unsure whether something is a task or a note, make it a note. A note is never lost, it just does not ask for action.",
+              "Most meetings produce zero to five tasks. More than eight usually means related items were not merged or notes were returned as tasks.",
+              "Write the task title as a short command that starts with a verb, under 10 words. Never put the listed identity's own name in the title or notes.",
               "Keep useful person and organization names when they appear in the source.",
               "Set containsRestrictedHint true when the useful title would expose confidential deal, pricing, or strategy detail.",
               `Identities for personal ownership: ${input.identityNames.join(", ") || "(none mapped)"}.`,
@@ -85,15 +103,16 @@ export async function extractCandidates(input: {
         schema: {
           type: "object",
           additionalProperties: false,
-          required: ["coverageNote", "candidates"],
+          required: ["coverageNote", "notes", "candidates"],
           properties: {
             coverageNote: { type: ["string", "null"] },
+            notes: { type: "array", items: { type: "string" } },
             candidates: {
               type: "array",
               items: {
                 type: "object",
                 additionalProperties: false,
-                required: ["title", "nextStep", "contact", "group", "ownerName", "personalOwner", "ownershipConfidence", "ownershipNote", "priority", "priorityBasis", "dueText", "deadlineType", "evidenceQuote", "speakerLabel", "containsRestrictedHint"],
+                required: ["title", "nextStep", "contact", "group", "ownerName", "personalOwner", "ownershipConfidence", "ownershipNote", "priority", "priorityBasis", "dueText", "deadlineType", "evidenceQuote", "speakerLabel", "containsRestrictedHint", "details"],
                 properties: {
                   title: { type: "string" },
                   nextStep: { type: ["string", "null"] },
@@ -110,6 +129,7 @@ export async function extractCandidates(input: {
                   evidenceQuote: { type: ["string", "null"] },
                   speakerLabel: { type: ["string", "null"] },
                   containsRestrictedHint: { type: "boolean" },
+                  details: { type: "array", items: { type: "string" } },
                 },
               },
             },
@@ -144,6 +164,21 @@ export async function extractCandidates(input: {
     outputTokens: result.outputTokens,
     modelId: model,
   };
+}
+
+/** The next step with merged sub-items listed under it, as it lands in the task's notes. */
+export function nextStepWithDetails(nextStep: string | null | undefined, details: string[] | undefined): string | null {
+  const head = nextStep?.trim() || null;
+  const seen = new Set(head ? [head.toLowerCase()] : []);
+  const extra: string[] = [];
+  for (const detail of details ?? []) {
+    const key = detail.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    extra.push(`• ${detail}`);
+  }
+  const text = [head, ...extra].filter(Boolean).join("\n");
+  return text ? text.slice(0, 1000) : null;
 }
 
 export function quoteInSource(quote: string | null | undefined, source: string): boolean {

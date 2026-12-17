@@ -1,8 +1,9 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client.js";
 import { adapterFor } from "./adapters.js";
 import { usableSecret } from "./mail/token.js";
 import { KrispApiError } from "./krisp/client.js";
-import { estimateExtractionUsd, extractCandidates, quoteInSource } from "./extraction.js";
+import { estimateExtractionUsd, extractCandidates, nextStepWithDetails, quoteInSource } from "./extraction.js";
 import { decidePublication, resolvePolicy, parseExclusionRules, isUsersAction, isMe } from "./policy.js";
 import { identityNamesFor } from "./identity.js";
 import { createNotice, publishCandidateToTask } from "./publish.js";
@@ -269,7 +270,7 @@ async function processJob(job: Claimed) {
       }
       const draft = {
         title: raw.title,
-        nextStep: raw.nextStep,
+        nextStep: nextStepWithDetails(raw.nextStep, raw.details),
         contact: raw.contact,
         group: raw.group,
         ownershipConfidence: raw.ownershipConfidence,
@@ -324,6 +325,8 @@ async function processJob(job: Claimed) {
         contentHash: content.contentHash,
         coverage: "full",
         eligibleTitle: meta.title ?? content.title ?? null,
+        // Non-task mentions stay with the meeting instead of the review queue.
+        meetingNotes: extracted.data.notes?.length ? extracted.data.notes : Prisma.DbNull,
         startedAt: content.startedAt ? new Date(content.startedAt) : null,
         sourceLink: null,
       },
