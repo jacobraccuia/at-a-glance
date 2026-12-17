@@ -25,6 +25,7 @@ struct AccountView: View {
                                 Text(style.label).tag(style)
                             }
                         }
+                        Toggle("Follow the weather", isOn: $model.weatherSkyOn)
                     }
                     Picker("Home", selection: $model.homeView) {
                         Text("Today").tag(BoardView.today)

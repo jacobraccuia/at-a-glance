@@ -6,6 +6,10 @@
 	<string>Taskr puts a timed task on a Taskr calendar.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Taskr puts a timed task on a Taskr calendar.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Taskr tints the sky a little for clouds, rain or snow where you are. Your location is only used to look up the weather.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Taskr tints the sky a little for clouds, rain or snow where you are. Your location is only used to look up the weather.</string>
 	<key>CFBundleIconFile</key>
 	<string>Taskr</string>
 	<key>LSMultipleInstancesProhibited</key>

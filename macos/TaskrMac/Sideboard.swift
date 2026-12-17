@@ -5,6 +5,10 @@ struct Sideboard: View {
     @EnvironmentObject private var model: MacModel
     /// Moves the Auto sky along a little every two minutes.
     @State private var skyClock = Date()
+    /// The local weather, as a light tint on the Auto sky.
+    @State private var skyWeather = WeatherWatch.current
+    @State private var weatherWatch = WeatherWatch()
+    @AppStorage(WeatherWatch.enabledKey) private var weatherSkyOn = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,14 +27,23 @@ struct Sideboard: View {
         .animation(.easeInOut(duration: 2), value: skyClock)
         .task { await model.restore() }
         .task {
+            weatherWatch.onChange = { kind in skyWeather = kind }
+            refreshWeather()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(120))
                 skyClock = Date()
+                refreshWeather()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             skyClock = Date()
+            refreshWeather()
         }
+        .onChange(of: weatherSkyOn) { _, on in
+            skyWeather = WeatherWatch.current
+            if on { weatherWatch.refresh(force: true) }
+        }
+        .onChange(of: model.look) { _, _ in refreshWeather() }
         .task(id: model.user?.id) {
             guard model.user != nil else { return }
             while !Task.isCancelled {
@@ -41,9 +54,16 @@ struct Sideboard: View {
         }
     }
 
+    /// Only the Auto sky follows the weather, so only it asks for location.
+    private func refreshWeather() {
+        skyWeather = WeatherWatch.current
+        guard LookCode.skyStyle(model.look) != nil, weatherSkyOn else { return }
+        weatherWatch.refresh()
+    }
+
     private var screenColors: MacColors {
         let systemDark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
-        let base = MacColors.resolve(model.look, systemDark: systemDark, now: skyClock)
+        let base = MacColors.resolve(model.look, systemDark: systemDark, now: skyClock, weather: skyWeather)
         guard model.bucketSpot != "__archive",
               let hex = model.buckets.first(where: { $0.id == model.bucketSpot })?.color,
               !hex.isEmpty else { return base }
@@ -59,7 +79,7 @@ struct MacSky: View {
         ZStack {
             LinearGradient(colors: [palette.bgTop ?? palette.bg, palette.bg], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.6))
             RadialGradient(colors: [palette.accent.opacity(0.12), .clear], center: .top, startRadius: 0, endRadius: 360)
-            if palette.isDark {
+            if palette.isDark && palette.stars > 0 {
                 Canvas { context, size in
                     // Few, varied stars in the upper sky. The bright ones get a faint halo
                     // so they read as stars, not specks of dust.
@@ -84,6 +104,7 @@ struct MacSky: View {
                         context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(star.a)))
                     }
                 }
+                .opacity(palette.stars)
                 .allowsHitTesting(false)
             }
         }

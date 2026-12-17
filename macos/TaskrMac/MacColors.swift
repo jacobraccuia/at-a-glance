@@ -21,6 +21,8 @@ struct MacColors: Equatable {
     var lilac = Color(red: 0.54, green: 0.32, blue: 0.69)
     /// Quiet fill for plain pills and round header buttons.
     var chip = Color.black.opacity(0.055)
+    /// How much of the night stars show. Clouds and rain dim them.
+    var stars: Double = 1
 
     static let clear = MacColors(
         bg: Color(red: 0.953, green: 0.969, blue: 0.988),
@@ -90,10 +92,12 @@ struct MacColors: Equatable {
     static let night = MacColors.sky(top: Sky.rgb("#0e0f1c"), bottom: Sky.rgb("#17172b"), accent: Sky.rgb("#a8b6e2"), light: false)
 
     /// auto, auto-light, auto-daynight and auto-system are the moving sky. The rest stay put.
-    static func resolve(_ look: String, systemDark: Bool = true, now: Date = Date()) -> MacColors {
+    static func resolve(_ look: String, systemDark: Bool = true, now: Date = Date(), weather: SkyWeather = .clear) -> MacColors {
         if let style = LookCode.skyStyle(look) {
-            let sky = Sky.at(style, systemDark: systemDark, now: now)
-            return .sky(top: sky.top, bottom: sky.bottom, accent: sky.accent, light: sky.light)
+            let sky = Sky.at(style, systemDark: systemDark, now: now, weather: weather)
+            var colors = MacColors.sky(top: sky.top, bottom: sky.bottom, accent: sky.accent, light: sky.light)
+            colors.stars = sky.stars
+            return colors
         }
         switch look {
         case "night": return .night

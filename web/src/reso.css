@@ -111,6 +111,8 @@
 }
 :root[data-tone="dark"] body::after {
   content: "";
+  opacity: var(--stars, 1);
+  transition: opacity 2s linear;
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -397,4 +399,19 @@
 
 :root[data-tone] main a:not(.header-profile) {
   color: var(--accent);
+}
+
+/* Weather on the sky: on or off, under the sky styles. */
+:root[data-tone] .weather-sky {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+:root[data-tone] .weather-sky input {
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
 }

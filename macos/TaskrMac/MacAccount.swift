@@ -18,6 +18,7 @@ struct MacAccount: View {
     @State private var error: String?
     @State private var deleteTarget: MacBucket?
     @State private var feedbackOpen = false
+    @AppStorage(WeatherWatch.enabledKey) private var weatherSkyOn = true
     @State private var colorSave: Task<Void, Never>?
 
     var body: some View {
@@ -63,7 +64,8 @@ struct MacAccount: View {
                                 }
                             }
                             .pickerStyle(.segmented)
-                            Text("Auto is a sky that moves a little every few minutes, all day and all night.")
+                            Toggle("Follow the weather", isOn: $weatherSkyOn)
+                            Text("Auto is a sky that moves a little every few minutes, all day and all night. Following the weather adds a light tint for clouds, rain or snow, using your location.")
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
                         }

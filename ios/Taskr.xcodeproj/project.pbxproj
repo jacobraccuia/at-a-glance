@@ -253,6 +253,7 @@
 				INFOPLIST_FILE = "Config/Taskr-URL.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Taskr;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Taskr tints the sky a little for clouds, rain or snow where you are. Your location is only used to look up the weather.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Talk uses the microphone so you can speak tasks instead of typing them.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Talk turns your voice into text on this phone, then sends that text to your assistant.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
@@ -288,6 +289,7 @@
 				INFOPLIST_FILE = "Config/Taskr-URL.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Taskr;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Taskr tints the sky a little for clouds, rain or snow where you are. Your location is only used to look up the weather.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Talk uses the microphone so you can speak tasks instead of typing them.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Talk turns your voice into text on this phone, then sends that text to your assistant.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;

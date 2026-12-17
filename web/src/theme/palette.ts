@@ -1,4 +1,5 @@
 import { skyAt, type SkyStyle, type Tone } from "./sky";
+import { WEATHER_TINTS, currentWeather, refreshWeather, saveWeatherSkyOn, weathered } from "./weather";
 
 export const PALETTE_STORAGE_KEY = "taskr.palette";
 export const SKY_STYLE_STORAGE_KEY = "taskr.skyStyle";
@@ -42,6 +43,13 @@ export function readSkyStyle(): SkyStyle {
   return "dark";
 }
 
+/** Turns the weather tint on or off and repaints. Turning it on asks for location. */
+export function setWeatherSky(on: boolean): void {
+  saveWeatherSkyOn(on);
+  applyPalette(readPaletteChoice());
+  if (on) refreshWeather(() => applyPalette(readPaletteChoice()));
+}
+
 export function saveSkyStyle(style: SkyStyle): void {
   try {
     localStorage.setItem(SKY_STYLE_STORAGE_KEY, style);
@@ -57,8 +65,14 @@ export function applyPalette(choice: PaletteChoice, now = new Date()): Tone {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (choice === "auto") {
     const sky = skyAt(readSkyStyle(), now);
+    const weather = currentWeather();
+    const light = sky.tone === "light";
+    sky.top = weathered(sky.top, weather, light);
+    sky.bottom = weathered(sky.bottom, weather, light);
     root.dataset.theme = "sky";
     root.dataset.tone = sky.tone;
+    root.dataset.weather = weather;
+    root.style.setProperty("--stars", String(WEATHER_TINTS[weather].stars));
     root.style.setProperty("--sky-top", sky.top);
     root.style.setProperty("--sky-bottom", sky.bottom);
     root.style.setProperty("--sky-accent", sky.accent);
@@ -67,7 +81,8 @@ export function applyPalette(choice: PaletteChoice, now = new Date()): Tone {
   }
   root.dataset.theme = choice;
   root.dataset.tone = TONES[choice];
-  for (const key of ["--sky-top", "--sky-bottom", "--sky-accent"]) root.style.removeProperty(key);
+  delete root.dataset.weather;
+  for (const key of ["--sky-top", "--sky-bottom", "--sky-accent", "--stars"]) root.style.removeProperty(key);
   meta?.setAttribute("content", THEME_COLORS[choice]);
   return TONES[choice];
 }
@@ -88,8 +103,11 @@ export function startSky(): void {
   if (ticking) return;
   ticking = true;
   const tick = () => {
-    if (readPaletteChoice() === "auto") applyPalette("auto");
+    if (readPaletteChoice() !== "auto") return;
+    applyPalette("auto");
+    refreshWeather(() => applyPalette("auto"));
   };
+  tick();
   window.setInterval(tick, 120_000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") tick();

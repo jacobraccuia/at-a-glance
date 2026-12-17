@@ -115,7 +115,7 @@ struct SkyBackdrop: View {
         ZStack {
             LinearGradient(colors: [palette.bgTop, palette.bg], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.6))
             RadialGradient(colors: [palette.accent.opacity(0.12), .clear], center: .top, startRadius: 0, endRadius: 420)
-            if palette.isDark {
+            if palette.isDark && palette.stars > 0 {
                 Canvas { context, size in
                     // Few, varied stars in the upper sky. The bright ones get a faint halo
                     // so they read as stars, not specks of dust.
@@ -140,6 +140,7 @@ struct SkyBackdrop: View {
                         context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(star.a)))
                     }
                 }
+                .opacity(palette.stars)
                 .allowsHitTesting(false)
             }
         }

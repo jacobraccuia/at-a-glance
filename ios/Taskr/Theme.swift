@@ -37,6 +37,8 @@ struct Palette {
     var lilac = Color(red: 0.54, green: 0.32, blue: 0.69)
     /// Quiet fill for plain pills and round header buttons.
     var chip = Color.black.opacity(0.055)
+    /// How much of the night stars show. Clouds and rain dim them.
+    var stars: Double = 1
 
     static let clear = Palette(
         bgTop: Color(red: 0.835, green: 0.906, blue: 1),
@@ -118,11 +120,13 @@ struct Palette {
     /// A fixed soft indigo night.
     static let night = Palette.sky(top: Sky.rgb("#0e0f1c"), bottom: Sky.rgb("#17172b"), accent: Sky.rgb("#a8b6e2"), light: false)
 
-    static func resolve(_ choice: PaletteChoice, style: SkyStyle = .dark, systemDark: Bool = true, now: Date = Date()) -> Palette {
+    static func resolve(_ choice: PaletteChoice, style: SkyStyle = .dark, systemDark: Bool = true, now: Date = Date(), weather: SkyWeather = .clear) -> Palette {
         switch choice {
         case .auto:
-            let sky = Sky.at(style, systemDark: systemDark, now: now)
-            return .sky(top: sky.top, bottom: sky.bottom, accent: sky.accent, light: sky.light)
+            let sky = Sky.at(style, systemDark: systemDark, now: now, weather: weather)
+            var palette = Palette.sky(top: sky.top, bottom: sky.bottom, accent: sky.accent, light: sky.light)
+            palette.stars = sky.stars
+            return palette
         case .night: return .night
         case .clear: return .clear
         case .warm: return .warm
