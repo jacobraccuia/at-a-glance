@@ -742,12 +742,17 @@ struct MacTaskLine: View {
                     if hasMeta { meta }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(stamp != nil)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture {
+            if stamp == nil { open() }
+        }
         .background {
             ZStack {
                 palette.surface
