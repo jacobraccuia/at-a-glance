@@ -23,11 +23,15 @@ export function liveKey(): string | null {
   return apiKey();
 }
 
-export async function createResponse(body: Record<string, unknown>): Promise<ResponsesResult | null> {
+export async function createResponse(
+  body: Record<string, unknown>,
+  options: { signal?: AbortSignal } = {},
+): Promise<ResponsesResult | null> {
   const key = apiKey();
   if (!key) return null;
   const res = await fetch(RESPONSES_URL, {
     method: "POST",
+    signal: options.signal,
     headers: {
       Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",

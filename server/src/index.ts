@@ -10,6 +10,7 @@ import pg from "pg";
 import { authRouter } from "./routes/auth.js";
 import { bucketsRouter } from "./routes/buckets.js";
 import { tasksRouter } from "./routes/tasks.js";
+import { prepRouter } from "./routes/prep.js";
 import { goalsRouter } from "./routes/goals.js";
 import { statsRouter } from "./routes/stats.js";
 import { assistantRouter } from "./routes/assistant.js";
@@ -71,6 +72,7 @@ export function createApp() {
   app.use("/api/auth", authRouter);
   app.use("/api/buckets", bucketsRouter);
   app.use("/api/feedback", feedbackRouter);
+  app.use("/api/tasks", prepRouter);
   app.use("/api/tasks", tasksRouter);
   app.use("/api/goals", goalsRouter);
   app.use("/api/stats", statsRouter);

@@ -66,3 +66,38 @@ export interface Stats {
   activeBacklog: number;
   byBucket: { bucketId: string | null; count: number }[];
 }
+
+export type PrepMode = "short" | "full";
+
+export interface PrepItem {
+  title: string;
+  detail: string;
+  url: string | null;
+}
+
+export interface PrepResult {
+  summary: string;
+  overview: string;
+  options: PrepItem[];
+  steps: PrepItem[];
+  tips: string[];
+  links: { title: string; url: string }[];
+  caveats: string[];
+  questions: string[];
+}
+
+export interface TaskPrep {
+  id: string;
+  mode: PrepMode;
+  status: "running" | "done" | "failed";
+  context: string | null;
+  result: PrepResult | null;
+  error: string | null;
+  updatedAt: string;
+}
+
+export interface TaskPrepState {
+  short: TaskPrep | null;
+  full: TaskPrep | null;
+  notes: string | null;
+}

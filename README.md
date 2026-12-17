@@ -38,6 +38,15 @@ See `docs/implementation-plan.md`.
 
 **Live:** https://server-production-1374.up.railway.app
 
+**Prep** is on a task's detail (web, iPhone, Mac). It researches that one
+task on the web and opens a Prep screen. **Quick help** gives a few options,
+next steps and links; **Full steps** lays out every step from start to
+finish. An optional line (city, insurer, budget) sharpens it. One summary
+line goes in the task's notes as `Prep: …` and is replaced on the next run.
+It never claims a provider is in your insurance network; it links the
+insurer's search and says to confirm. Server: `PREP_MODEL` (falls back to
+`INTEGRATION_MODEL`) and `OPENAI_API_KEY`; optional `PREP_REASONING`.
+
 Meeting follow-through can add tasks with `POST /api/ingest/meetings`.
 New items go to **Work** and **Later**. The same `MT-` id does not create a
 second task. Krisp lives under Account → Integrations / Meetings: connect,

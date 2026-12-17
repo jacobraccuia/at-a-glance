@@ -27,6 +27,7 @@ struct MacDetail: View {
     @State private var repeatStart = Date()
     @State private var repeatEnds = false
     @State private var repeatEnd = Date()
+    @State private var showPrep = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -61,6 +62,14 @@ struct MacDetail: View {
                             .lineLimit(2...5)
                             .textFieldStyle(.plain)
                             .foregroundStyle(notes.isEmpty ? palette.muted : palette.ink)
+                        Button {
+                            Task { await openPrep() }
+                        } label: {
+                            Label("Prep this task", systemImage: "sparkle.magnifyingglass")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                        .buttonStyle(.plain)
                     }
                     card {
                         row("Due Date") {
@@ -167,6 +176,13 @@ struct MacDetail: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.bg)
         .task(id: task.id) { load() }
+        .sheet(isPresented: $showPrep) {
+            MacPrepView(taskId: task.id, title: title.isEmpty ? task.title : title) { serverNotes in
+                notes = serverNotes ?? ""
+            }
+            .environmentObject(model)
+            .environment(\.macColors, palette)
+        }
     }
 
     private func withTime(_ date: Date) -> Date {
@@ -261,6 +277,15 @@ struct MacDetail: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Save typed notes first, so Prep reads them and its summary line lands after them.
+    private func openPrep() async {
+        if notes != (task.notes ?? "") {
+            struct NotesOnly: Encodable { let notes: String }
+            let _: MacTask? = try? await model.api.patch("tasks/\(task.id)", body: NotesOnly(notes: notes))
+        }
+        showPrep = true
     }
 
     private func remove() async {
