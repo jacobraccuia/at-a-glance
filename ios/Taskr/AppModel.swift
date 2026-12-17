@@ -23,6 +23,21 @@ final class AppModel: ObservableObject {
     /// Moves the Auto sky along. Bumped every two minutes and on wake.
     @Published var skyClock = Date()
     private var skyTimer: Timer?
+    /// The local weather, as a light tint on the Auto sky.
+    @Published var skyWeather: SkyWeather = WeatherWatch.current
+    /// Follow the weather on the Auto sky. On by default; asks for location the first time.
+    @Published var weatherSkyOn: Bool = WeatherWatch.enabled {
+        didSet {
+            UserDefaults.standard.set(weatherSkyOn, forKey: WeatherWatch.enabledKey)
+            skyWeather = WeatherWatch.current
+            if weatherSkyOn { weatherWatch.refresh(force: true) }
+        }
+    }
+    private lazy var weatherWatch: WeatherWatch = {
+        let watch = WeatherWatch()
+        watch.onChange = { [weak self] kind in self?.skyWeather = kind }
+        return watch
+    }()
     @Published var talkOpen = false {
         didSet {
             if oldValue && !talkOpen { boardRevision += 1 }
@@ -82,7 +97,7 @@ final class AppModel: ObservableObject {
     private var boardPush: Task<Void, Never>?
 
     var palette: Palette {
-        Palette.resolve(paletteChoice, style: skyStyle, systemDark: Self.systemDark, now: skyClock)
+        Palette.resolve(paletteChoice, style: skyStyle, systemDark: Self.systemDark, now: skyClock, weather: skyWeather)
     }
 
     /// The device's own light or dark setting, even while the app forces one.
@@ -97,10 +112,21 @@ final class AppModel: ObservableObject {
 
     func startSky() {
         skyClock = Date()
+        refreshWeather()
         guard skyTimer == nil else { return }
         skyTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.skyClock = Date() }
+            Task { @MainActor in
+                self?.skyClock = Date()
+                self?.refreshWeather()
+            }
         }
+    }
+
+    /// Only the Auto sky follows the weather, so only it asks for location.
+    private func refreshWeather() {
+        skyWeather = WeatherWatch.current
+        guard paletteChoice == .auto, weatherSkyOn else { return }
+        weatherWatch.refresh()
     }
     var screenPalette: Palette {
         guard let hex = bucketTintHex, !bucketSpot.isEmpty else { return palette }

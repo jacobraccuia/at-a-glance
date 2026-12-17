@@ -6,13 +6,16 @@ import {
   readSkyStyle,
   savePaletteChoice,
   saveSkyStyle,
+  setWeatherSky,
   type PaletteChoice,
 } from "../theme/palette";
 import { SKY_STYLES, type SkyStyle } from "../theme/sky";
+import { weatherSkyOn } from "../theme/weather";
 
 export function PalettePicker() {
   const [choice, setChoice] = useState<PaletteChoice>(() => readPaletteChoice());
   const [style, setStyle] = useState<SkyStyle>(() => readSkyStyle());
+  const [weather, setWeather] = useState(() => weatherSkyOn());
 
   useEffect(() => {
     applyPalette(choice);
@@ -74,6 +77,21 @@ export function PalettePicker() {
             </button>
           ))}
         </div>
+      )}
+      {choice === "auto" && (
+        <label className="weather-sky">
+          <input
+            type="checkbox"
+            checked={weather}
+            onChange={(e) => {
+              setWeather(e.target.checked);
+              setWeatherSky(e.target.checked);
+            }}
+          />
+          <span>
+            Follow the weather <span className="muted small">A light tint for clouds, rain or snow. Uses your location.</span>
+          </span>
+        </label>
       )}
     </section>
   );

@@ -27,9 +27,11 @@ struct SkyColors: Equatable {
     var bottom: (Double, Double, Double)
     var accent: (Double, Double, Double)
     var light: Bool
+    /// How much of the stars show. Clouds and rain hide them.
+    var stars: Double = 1
 
     static func == (a: SkyColors, b: SkyColors) -> Bool {
-        a.top == b.top && a.bottom == b.bottom && a.accent == b.accent && a.light == b.light
+        a.top == b.top && a.bottom == b.bottom && a.accent == b.accent && a.light == b.light && a.stars == b.stars
     }
 }
 
@@ -78,7 +80,22 @@ enum Sky {
         (1440, "#10111f", "#1a1930", false, "#a8b6e2"),
     ]
 
-    static func at(_ style: SkyStyle, systemDark: Bool, now: Date = Date()) -> SkyColors {
+    static func at(_ style: SkyStyle, systemDark: Bool, now: Date = Date(), weather: SkyWeather = .clear) -> SkyColors {
+        var sky = plain(style, systemDark: systemDark, now: now)
+        let tint = weather.tint
+        guard tint.amount > 0 else { return sky }
+        let target = rgb(sky.light ? tint.light : tint.dark)
+        sky.top = toward(sky.top, target, tint.amount)
+        sky.bottom = toward(sky.bottom, target, tint.amount)
+        sky.stars = tint.stars
+        return sky
+    }
+
+    private static func toward(_ x: (Double, Double, Double), _ y: (Double, Double, Double), _ t: Double) -> (Double, Double, Double) {
+        (x.0 + (y.0 - x.0) * t, x.1 + (y.1 - x.1) * t, x.2 + (y.2 - x.2) * t)
+    }
+
+    private static func plain(_ style: SkyStyle, systemDark: Bool, now: Date) -> SkyColors {
         let stops: [Stop]
         switch style {
         case .dark: stops = dark
@@ -118,6 +135,43 @@ enum Sky {
 extension Color {
     init(rgb: (Double, Double, Double)) {
         self.init(red: rgb.0, green: rgb.1, blue: rgb.2)
+    }
+}
+
+/// A light touch of the local weather on the Auto sky. Same kinds and tints as
+/// web/src/theme/weather.ts. It only nudges the sky a few percent and dims the stars.
+enum SkyWeather: String {
+    case clear, cloudy, fog, rain, snow, storm
+
+    struct Tint {
+        let dark: String
+        let light: String
+        let amount: Double
+        let stars: Double
+    }
+
+    var tint: Tint {
+        switch self {
+        case .clear: return Tint(dark: "#000000", light: "#ffffff", amount: 0, stars: 1)
+        case .cloudy: return Tint(dark: "#5d6170", light: "#a3a7b2", amount: 0.1, stars: 0.35)
+        case .fog: return Tint(dark: "#777b86", light: "#b4b7be", amount: 0.14, stars: 0)
+        case .rain: return Tint(dark: "#2e4766", light: "#8ea3bd", amount: 0.12, stars: 0)
+        case .snow: return Tint(dark: "#c9d3e3", light: "#ffffff", amount: 0.07, stars: 0.25)
+        case .storm: return Tint(dark: "#120f22", light: "#6d6884", amount: 0.14, stars: 0)
+        }
+    }
+
+    /// WMO weather code to a kind.
+    init(code: Int, cloudCover: Double) {
+        switch code {
+        case 95...: self = .storm
+        case 71...77, 85, 86: self = .snow
+        case 51...67, 80...82: self = .rain
+        case 45, 48: self = .fog
+        case 3: self = .cloudy
+        case 2 where cloudCover >= 60: self = .cloudy
+        default: self = .clear
+        }
     }
 }
 
