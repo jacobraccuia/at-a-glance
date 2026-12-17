@@ -230,6 +230,65 @@ describe("Phase 1 core flows", () => {
     }
   });
 
+  it("quick capture repeats on the 2nd Friday of each month even when the model reads a one-off", async () => {
+    const spy = vi.spyOn(intentParser, "parseMultiCaptureText").mockResolvedValue([
+      {
+        cleanTitle: "UPDATE PLUGINS",
+        bucketName: null,
+        importance: null,
+        estimateMinutes: null,
+        waitingOn: null,
+        dateKind: "none",
+        dateDaysFromNow: null,
+        timeMinutes: null,
+        repeat: "none",
+        repeatWeekday: null,
+        repeatWeekOfMonth: null,
+        repeatMonthday: null,
+      },
+    ]);
+    try {
+      const res = await agent
+        .post("/api/tasks/quick-capture")
+        .send({ text: "UPDATE PLUGINS. monthly task on the 2nd friday of each month", addToToday: true });
+      expect(res.status).toBe(201);
+      const created = res.body[0];
+      expect(created.title).toBe("UPDATE PLUGINS");
+      expect(created.attentionDate).toBeNull();
+      expect(created.recurrenceRule).toMatchObject({ frequency: "monthly", byWeekday: [5], bySetPos: 2 });
+      expect(created.repeatLine).toBe("every month on the 2nd Friday");
+
+      const occurrences = await prisma.taskOccurrence.findMany({ where: { taskId: created.id } });
+      expect(occurrences.length).toBeGreaterThanOrEqual(2);
+      for (const occurrence of occurrences) {
+        const day = occurrence.occurrenceDate;
+        expect(day.getUTCDay()).toBe(5);
+        expect(Math.ceil(day.getUTCDate() / 7)).toBe(2);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("tops up repeat rows that would otherwise run out", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const createRes = await agent.post("/api/tasks").send({
+      title: "Monthly backup",
+      status: "active",
+      recurrence: { frequency: "monthly", interval: 1, byWeekday: [1], bySetPos: -1, startDate: today },
+    });
+    expect(createRes.status).toBe(201);
+    const taskId = createRes.body.id;
+    // Leave only the first row, as if the 90 days had been used up.
+    const first = await prisma.taskOccurrence.findFirst({ where: { taskId }, orderBy: { occurrenceDate: "asc" } });
+    await prisma.taskOccurrence.deleteMany({ where: { taskId, id: { not: first!.id } } });
+
+    const list = await agent.get("/api/tasks?view=today");
+    expect(list.status).toBe(200);
+    const after = await prisma.taskOccurrence.count({ where: { taskId } });
+    expect(after).toBeGreaterThan(1);
+  });
+
   it("a named day wins over the Today default", async () => {
     const spy = vi.spyOn(intentParser, "parseMultiCaptureText").mockResolvedValue([
       {

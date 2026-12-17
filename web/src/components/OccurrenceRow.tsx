@@ -1,5 +1,6 @@
 import type { TaskOccurrence } from "../api/types";
 import { doneIn } from "../lib/doneIn";
+import { repeatLine } from "../lib/repeatLine";
 import { useCelebrate } from "../hooks/useCelebrate";
 import { useSwipeRow } from "../hooks/useSwipeRow";
 import { DoneSparkles } from "./DoneSparkles";
@@ -54,7 +55,9 @@ export function OccurrenceRow({ occurrence, onComplete, onUndo }: Props) {
             <div className="task-row-main">
               <span className="task-title">{occurrence.task?.title}</span>
               <div className="task-meta">
-                <span className="pill recurring">Recurring</span>
+                <span className="pill recurring">
+                  {occurrence.task?.recurrenceRule ? repeatLine(occurrence.task.recurrenceRule) : "Recurring"}
+                </span>
                 {span && <span className="pill">{span}</span>}
                 {occurrence.task?.bucket && (
                   <span className="pill" style={{ borderColor: occurrence.task.bucket.color ?? undefined }}>

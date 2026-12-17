@@ -29,7 +29,7 @@ export function QuickCapture({ onCaptured, bucketId }: { onCaptured: (line: stri
     if (!trimmed) return;
     setSubmitting(true);
     try {
-      const created = await api.post<{ title: string; horizon?: string }[]>("/tasks/quick-capture", {
+      const created = await api.post<{ title: string; horizon?: string; repeatLine?: string }[]>("/tasks/quick-capture", {
         text: trimmed,
         addToToday: true,
         bucketId,
@@ -82,7 +82,11 @@ export function QuickCapture({ onCaptured, bucketId }: { onCaptured: (line: stri
   );
 }
 
-function savedNote(tasks: { horizon?: string }[]): string {
+function savedNote(tasks: { horizon?: string; repeatLine?: string }[]): string {
+  if (tasks.length === 1 && tasks[0].repeatLine) {
+    const line = tasks[0].repeatLine;
+    return `Repeats ${line}.`;
+  }
   const places = [...new Set(tasks.map((t) => PLACE[t.horizon ?? "later"] ?? "Later"))];
   const where = (name: string) => (name === "Today" || name === "Tomorrow" ? "on" : "in");
   if (tasks.length === 1) {

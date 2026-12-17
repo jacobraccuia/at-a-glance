@@ -875,6 +875,9 @@ struct TaskDetailSheet: View {
     @State private var interval = 1
     @State private var weekdays: Set<Int> = []
     @State private var monthDay = 1
+    @State private var monthByWeekday = false
+    @State private var setPos = 1
+    @State private var setWeekday = 1
     @State private var repeatStart = Date()
     @State private var repeatEnds = false
     @State private var repeatEnd = Date()
@@ -941,7 +944,29 @@ struct TaskDetailSheet: View {
                                 }
                             }
                             if frequency == "monthly" {
-                                Stepper("On day \(monthDay)", value: $monthDay, in: 1...31)
+                                Picker("Monthly on", selection: $monthByWeekday) {
+                                    Text("Day of month").tag(false)
+                                    Text("Day of week").tag(true)
+                                }
+                                .pickerStyle(.segmented)
+                                if monthByWeekday {
+                                    HStack {
+                                        Text("On the")
+                                        Spacer()
+                                        Picker("Week", selection: $setPos) {
+                                            ForEach(RepeatPhrase.positions, id: \.value) { option in
+                                                Text(option.label).tag(option.value)
+                                            }
+                                        }
+                                        Picker("Day", selection: $setWeekday) {
+                                            ForEach(0..<7, id: \.self) { day in
+                                                Text(RepeatPhrase.longNames[day]).tag(day)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Stepper("On day \(monthDay)", value: $monthDay, in: 1...31)
+                                }
                             }
                             DatePicker("Starts", selection: $repeatStart, displayedComponents: .date)
                             Toggle("Ends", isOn: $repeatEnds)
@@ -1104,6 +1129,11 @@ struct TaskDetailSheet: View {
             interval = max(1, rule.interval)
             weekdays = Set(rule.byWeekday)
             monthDay = rule.byMonthday ?? 1
+            if let pos = rule.bySetPos, let weekday = rule.byWeekday.first {
+                monthByWeekday = true
+                setPos = pos
+                setWeekday = weekday
+            }
             if let start = RepeatPhrase.day(rule.startDate) { repeatStart = start }
             if let end = rule.endDate.flatMap(RepeatPhrase.day) {
                 repeatEnds = true
@@ -1155,12 +1185,14 @@ struct TaskDetailSheet: View {
 
     private var repeatBody: RepeatWrite {
         guard repeats else { return RepeatWrite(recurrence: nil) }
-        let days = frequency == "weekly" ? weekdays.sorted() : []
+        let nthWeekday = frequency == "monthly" && monthByWeekday
+        let days = frequency == "weekly" ? weekdays.sorted() : nthWeekday ? [setWeekday] : []
         return RepeatWrite(recurrence: RepeatPayload(
             frequency: frequency,
             interval: interval,
             byWeekday: days,
-            byMonthday: frequency == "monthly" ? monthDay : nil,
+            byMonthday: frequency == "monthly" && !nthWeekday ? monthDay : nil,
+            bySetPos: nthWeekday ? setPos : nil,
             startDate: RepeatPhrase.iso(repeatStart),
             endDate: repeatEnds ? RepeatPhrase.iso(repeatEnd) : nil
         ))

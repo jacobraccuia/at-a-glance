@@ -5,7 +5,8 @@ import { prisma } from "../../db/client.js";
 import { logTaskEvent } from "../taskEvents.js";
 import { ensureDefaultBucket } from "../defaultBucket.js";
 import { listBucketLessons, matchLesson } from "../assistant/bucketLessons.js";
-import { generateOccurrenceDates } from "../recurrence.js";
+import { attachRepeatRule } from "./repeat.js";
+import { describeRepeat, specFromFields } from "../repeatPhrase.js";
 import {
   addDaysToDateString,
   endOfDayInTimeZone,
@@ -292,31 +293,6 @@ export async function updateTaskFields(
   };
 }
 
-async function attachRepeat(taskId: string, todayISO: string, frequency: "daily" | "weekly" | "monthly", weekday: number | null) {
-  const rule = await prisma.recurrenceRule.create({
-    data: {
-      frequency,
-      interval: 1,
-      byWeekday: frequency === "weekly" && weekday != null ? [weekday] : [],
-      startDate: new Date(`${todayISO}T00:00:00.000Z`),
-    },
-  });
-  await prisma.task.update({ where: { id: taskId }, data: { recurrenceRuleId: rule.id, status: "active" } });
-  const horizonEnd = addDaysToDateString(todayISO, 90);
-  const dates = generateOccurrenceDates(
-    { frequency, interval: 1, byWeekday: frequency === "weekly" && weekday != null ? [weekday] : [], startDate: todayISO },
-    todayISO,
-    horizonEnd
-  );
-  for (const dateStr of dates) {
-    await prisma.taskOccurrence.upsert({
-      where: { taskId_occurrenceDate: { taskId, occurrenceDate: new Date(`${dateStr}T00:00:00Z`) } },
-      update: {},
-      create: { taskId, occurrenceDate: new Date(`${dateStr}T00:00:00Z`) },
-    });
-  }
-}
-
 export async function createAssistantTask(
   userId: string,
   input: {
@@ -328,6 +304,8 @@ export async function createAssistantTask(
     notes?: string | null;
     repeat?: "none" | "daily" | "weekly" | "monthly" | null;
     repeatWeekday?: number | null;
+    repeatWeekOfMonth?: number | null;
+    repeatMonthday?: number | null;
     timeMinutes?: number | null;
   }
 ): Promise<TaskOp> {
@@ -362,14 +340,13 @@ export async function createAssistantTask(
       attentionDate: horizon === "later" ? undefined : attentionOn(horizon, windows, tz, input.timeMinutes),
     },
   });
-  if (input.repeat && input.repeat !== "none") {
-    await attachRepeat(task.id, todayISO, input.repeat, input.repeatWeekday ?? null);
-  }
+  const repeat = specFromFields(input);
+  if (repeat) await attachRepeatRule(prisma, task.id, repeat, todayISO);
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "created", payload: { via: "live", horizon } });
   const place = horizon === "later" ? "Later" : horizon;
   return {
     ok: true,
-    summary: `Added "${title}". It's in ${place}.`,
+    summary: repeat ? `Added "${title}" ${describeRepeat(repeat)}.` : `Added "${title}". It's in ${place}.`,
     taskId: task.id,
     taskTitle: title,
     httpBody: task,

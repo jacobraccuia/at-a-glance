@@ -57,6 +57,30 @@ const CaptureIntentSchema = z.object({
     .max(1439)
     .nullable()
     .describe("Minutes after local midnight when the text names a clock time. 3pm is 900, noon is 720. Null when no clock time is named."),
+  repeat: z
+    .enum(["none", "daily", "weekly", "monthly"])
+    .describe("'every Monday' is weekly, 'every day' daily, 'every month' or 'the 2nd Friday of each month' monthly. 'none' for a one-off."),
+  repeatWeekday: z
+    .number()
+    .int()
+    .min(0)
+    .max(6)
+    .nullable()
+    .describe("0=Sunday..6=Saturday. The named day for a weekly repeat, or the weekday of a monthly 'Nth weekday' repeat. Otherwise null."),
+  repeatWeekOfMonth: z
+    .number()
+    .int()
+    .min(-1)
+    .max(5)
+    .nullable()
+    .describe("Monthly only: which week of the month. '2nd Friday' is 2, 'last Monday' is -1. Otherwise null."),
+  repeatMonthday: z
+    .number()
+    .int()
+    .min(1)
+    .max(31)
+    .nullable()
+    .describe("Monthly only: a day of the month such as 'on the 15th'. Otherwise null."),
 });
 
 export type CaptureIntent = z.infer<typeof CaptureIntentSchema>;
@@ -126,6 +150,8 @@ function buildSystemPrompt(context: ParseCaptureContext): string {
     "the linguistic distinction is too ambiguous to resolve otherwise.) " +
     "If the text names a clock time, set timeMinutes to minutes after local midnight (3pm = 900, noon = 720). " +
     "Otherwise timeMinutes is null. Morning, afternoon, or evening without a clock is null. " +
+    "A repeating task (every Monday, daily, monthly, the 2nd Friday of each month) sets repeat and its fields, " +
+    "leaves dateKind 'none', and keeps the schedule words out of cleanTitle. " +
     `Existing buckets the user can be matched to (choose exactly one of these or null, never invent a new one): ${
       context.bucketNames.length > 0 ? context.bucketNames.join(", ") : "(none yet)"
     }. ` +

@@ -24,6 +24,9 @@ struct MacDetail: View {
     @State private var interval = 1
     @State private var weekdays: Set<Int> = []
     @State private var monthDay = 1
+    @State private var monthByWeekday = false
+    @State private var setPos = 1
+    @State private var setWeekday = 1
     @State private var repeatStart = Date()
     @State private var repeatEnds = false
     @State private var repeatEnd = Date()
@@ -105,7 +108,30 @@ struct MacDetail: View {
                                 }
                             }
                             if frequency == "monthly" {
-                                Stepper("On day \(monthDay)", value: $monthDay, in: 1...31)
+                                Picker("Monthly on", selection: $monthByWeekday) {
+                                    Text("Day of month").tag(false)
+                                    Text("Day of week").tag(true)
+                                }
+                                .pickerStyle(.segmented)
+                                if monthByWeekday {
+                                    HStack {
+                                        Text("On the")
+                                        Picker("Week", selection: $setPos) {
+                                            ForEach(MacRepeatPhrase.positions, id: \.value) { option in
+                                                Text(option.label).tag(option.value)
+                                            }
+                                        }
+                                        .labelsHidden()
+                                        Picker("Day", selection: $setWeekday) {
+                                            ForEach(0..<7, id: \.self) { day in
+                                                Text(MacRepeatPhrase.longNames[day]).tag(day)
+                                            }
+                                        }
+                                        .labelsHidden()
+                                    }
+                                } else {
+                                    Stepper("On day \(monthDay)", value: $monthDay, in: 1...31)
+                                }
                             }
                             DatePicker("Starts", selection: $repeatStart, displayedComponents: .date)
                             Toggle("Ends", isOn: $repeatEnds)
@@ -177,11 +203,13 @@ struct MacDetail: View {
 
     private var repeatBody: MacRepeatWrite {
         guard repeats else { return MacRepeatWrite(recurrence: nil) }
+        let nthWeekday = frequency == "monthly" && monthByWeekday
         return MacRepeatWrite(recurrence: MacRepeatPayload(
             frequency: frequency,
             interval: interval,
-            byWeekday: frequency == "weekly" ? weekdays.sorted() : [],
-            byMonthday: frequency == "monthly" ? monthDay : nil,
+            byWeekday: frequency == "weekly" ? weekdays.sorted() : nthWeekday ? [setWeekday] : [],
+            byMonthday: frequency == "monthly" && !nthWeekday ? monthDay : nil,
+            bySetPos: nthWeekday ? setPos : nil,
             startDate: MacDue.iso(repeatStart),
             endDate: repeatEnds ? MacDue.iso(repeatEnd) : nil
         ))
@@ -219,6 +247,11 @@ struct MacDetail: View {
                 interval = max(1, rule.interval)
                 weekdays = Set(rule.byWeekday)
                 monthDay = rule.byMonthday ?? 1
+                if let pos = rule.bySetPos, let weekday = rule.byWeekday.first {
+                    monthByWeekday = true
+                    setPos = pos
+                    setWeekday = weekday
+                }
                 if let start = MacRepeatPhrase.day(rule.startDate) { repeatStart = start }
                 if let end = rule.endDate.flatMap(MacRepeatPhrase.day) {
                     repeatEnds = true

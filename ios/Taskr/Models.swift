@@ -75,6 +75,8 @@ struct RecurrenceRule: Codable {
     var interval: Int
     var byWeekday: [Int]
     var byMonthday: Int?
+    /// Monthly only: week of the month for byWeekday[0]. 1...5, or -1 for the last.
+    var bySetPos: Int? = nil
     var startDate: String
     var endDate: String?
 }

@@ -4,7 +4,8 @@
 // become clarify results instead of guessing the wrong task.
 import type { PrismaClient, Task } from "@prisma/client";
 import { logTaskEvent } from "../taskEvents.js";
-import { generateOccurrenceDates } from "../recurrence.js";
+import { attachRepeatRule } from "../tasks/repeat.js";
+import { describeRepeat, parseRepeatPhrase, specFromFields, stripRepeatPhrase } from "../repeatPhrase.js";
 import { addDaysToDateString, dateAtMinutes, startOfDayInTimeZone } from "../timezone.js";
 import type { AssistantAction, AssistantPlan, CaptureItem } from "./conversationParser.js";
 import { DEFAULT_EASY_WIN_MINUTES, formatEasyWinsSummary, rankEasyWins, type EasyWin } from "./easyWins.js";
@@ -95,46 +96,13 @@ async function loadOpenTasks(prisma: PrismaClient, userId: string): Promise<Task
   });
 }
 
-const REPEAT_HORIZON_DAYS = 90;
-
 function isRepeating(item: CaptureItem): boolean {
   return Boolean(item.repeat && item.repeat !== "none");
 }
 
 async function attachRecurrence(ctx: ExecContext, taskId: string, item: CaptureItem): Promise<void> {
-  const frequency = item.repeat;
-  if (!frequency || frequency === "none") return;
-  const weekdays = frequency === "weekly" && item.repeatWeekday != null ? [item.repeatWeekday] : [];
-  const rule = await ctx.prisma.recurrenceRule.create({
-    data: {
-      frequency,
-      interval: 1,
-      byWeekday: weekdays,
-      startDate: new Date(`${ctx.todayISO}T00:00:00.000Z`),
-    },
-  });
-  await ctx.prisma.task.update({
-    where: { id: taskId },
-    data: { recurrenceRuleId: rule.id, status: "active", attentionDate: null },
-  });
-  const horizonEnd = addDaysToDateString(ctx.todayISO, REPEAT_HORIZON_DAYS);
-  const dates = generateOccurrenceDates(
-    {
-      frequency,
-      interval: 1,
-      byWeekday: weekdays,
-      startDate: ctx.todayISO,
-    },
-    ctx.todayISO,
-    horizonEnd,
-  );
-  for (const dateStr of dates) {
-    await ctx.prisma.taskOccurrence.upsert({
-      where: { taskId_occurrenceDate: { taskId, occurrenceDate: new Date(`${dateStr}T00:00:00.000Z`) } },
-      update: {},
-      create: { taskId, occurrenceDate: new Date(`${dateStr}T00:00:00.000Z`) },
-    });
-  }
+  const spec = specFromFields(item);
+  if (spec) await attachRepeatRule(ctx.prisma, taskId, spec, ctx.todayISO);
 }
 
 function buildCreateData(ctx: ExecContext, item: CaptureItem): Record<string, unknown> {
@@ -294,15 +262,8 @@ async function runAction(action: AssistantAction, ctx: ExecContext, openTasks: T
           payload: { via: "assistant", repeat: item.repeat ?? "none" },
         });
         const place = placementOf(data, ctx);
-        const weekdayName = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-        const repeatLabel =
-          item.repeat === "daily"
-            ? "every day"
-            : item.repeat === "weekly"
-              ? `every ${item.repeatWeekday != null ? weekdayName[item.repeatWeekday] : "week"}`
-              : item.repeat === "monthly"
-                ? "every month"
-                : "";
+        const repeatSpec = isRepeating(item) ? specFromFields(item) : null;
+        const repeatLabel = repeatSpec ? describeRepeat(repeatSpec) : "";
         results.push({
           type: "create_tasks",
           ok: true,
@@ -543,20 +504,11 @@ export function fallbackPlanFromText(text: string): AssistantPlan {
     return { reply: "Here's today.", spoken: "Here's what's on today.", actions: [{ type: "list", scope: "today" }] };
   }
 
-  const weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
-  const weekly = lower.match(/\bevery\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
-  const daily = /\bevery\s+day\b/.test(lower);
-  const monthly = /\bevery\s+month\b/.test(lower);
-  if (weekly || daily || monthly) {
-    const title = text
-      .replace(/\bevery\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday|day|month)\b/i, "")
-      .replace(/\b(remind me to|please)\b/gi, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    const cleanTitle = title || text.trim();
-    const repeat = daily ? "daily" : monthly ? "monthly" : "weekly";
-    const repeatWeekday = weekly ? weekdayNames.indexOf(weekly[1] as (typeof weekdayNames)[number]) : null;
-    const when = daily ? "every day" : monthly ? "every month" : `every ${weekly![1]}`;
+  const typedRepeat = parseRepeatPhrase(text);
+  if (typedRepeat?.explicit) {
+    const cleanTitle = stripRepeatPhrase(text.replace(/\b(remind me to|please)\b/gi, " "));
+    const when = describeRepeat(typedRepeat);
+    const weekOfMonth = typedRepeat.bySetPos;
     return {
       reply: `Got it — added "${cleanTitle}" ${when}.`,
       spoken: `Added ${cleanTitle}, ${when}.`,
@@ -573,8 +525,10 @@ export function fallbackPlanFromText(text: string): AssistantPlan {
               dateKind: "none",
               dateDaysFromNow: null,
               timeMinutes: null,
-              repeat,
-              repeatWeekday,
+              repeat: typedRepeat.frequency,
+              repeatWeekday: typedRepeat.byWeekday[0] ?? null,
+              repeatWeekOfMonth: weekOfMonth,
+              repeatMonthday: typedRepeat.byMonthday,
             },
           ],
         },
@@ -602,6 +556,8 @@ export function fallbackPlanFromText(text: string): AssistantPlan {
     timeMinutes: null,
     repeat: "none" as const,
     repeatWeekday: null,
+    repeatWeekOfMonth: null,
+    repeatMonthday: null,
   }));
   const reply =
     items.length === 1 ? `Got it — added "${items[0].cleanTitle}".` : `Got it — added ${items.length} things.`;

@@ -198,6 +198,9 @@ model RecurrenceRule {
   interval   Int       @default(1)
   byWeekday  Int[]     @default([])
   byMonthday Int?
+  /// Monthly only: week of the month for byWeekday[0]. 1..5, or -1 for the last.
+  /// "2nd Friday of each month" is byWeekday [5] with bySetPos 2.
+  bySetPos   Int?
   startDate  DateTime  @db.Date
   endDate    DateTime? @db.Date
   createdAt  DateTime  @default(now())
