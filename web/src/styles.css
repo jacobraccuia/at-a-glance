@@ -2471,3 +2471,26 @@ button.task-title:active {
   margin-top: 10vh;
 }
 
+
+/* Meeting follow-up review: one fixed color per action, white text readable on every theme. */
+.review-action {
+  color: #fff;
+  border-color: transparent;
+  font-weight: 600;
+}
+.review-action:hover {
+  border-color: transparent;
+  filter: brightness(1.1);
+}
+.review-action--add {
+  background: #2563eb;
+}
+.review-action--completed {
+  background: #15803d;
+}
+.review-action--keep-private {
+  background: #7c3aed;
+}
+.review-action--dismiss {
+  background: #b91c1c;
+}

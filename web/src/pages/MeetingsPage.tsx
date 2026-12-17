@@ -251,14 +251,15 @@ export function MeetingsPage() {
 
   async function decide(id: string, action: string) {
     setError(null);
-    const leaves = action === "dismiss" || action === "keep_restricted" || action === "complete";
-    const snapshot = candidates;
-    if (leaves) setCandidates((rows) => rows.filter((row) => row.id !== id));
+    // Every choice takes the card off the list, so drop it now and put just that card back if the server says no.
+    const index = candidates.findIndex((row) => row.id === id);
+    const removed = candidates[index];
+    if (!removed) return;
+    setCandidates((rows) => rows.filter((row) => row.id !== id));
     try {
       await api.post(`/integrations/candidates/${id}/decide`, { action });
-      if (!leaves) await refresh();
     } catch (err) {
-      if (leaves) setCandidates(snapshot);
+      setCandidates((rows) => (rows.some((row) => row.id === id) ? rows : [...rows.slice(0, index), removed, ...rows.slice(index)]));
       setError(err instanceof Error ? err.message : "Could not save decision");
     }
   }
@@ -379,16 +380,16 @@ export function MeetingsPage() {
                 {candidate.evidence?.quote ? <p className="muted small">{candidate.evidence.quote}</p> : null}
               </span>
               <span className="focus-row">
-                <button type="button" onClick={() => decide(candidate.id, "publish")}>
+                <button type="button" className="review-action review-action--add" onClick={() => decide(candidate.id, "publish")}>
                   Add to tasks
                 </button>
-                <button type="button" onClick={() => decide(candidate.id, "complete")}>
+                <button type="button" className="review-action review-action--completed" onClick={() => decide(candidate.id, "complete")}>
                   Completed
                 </button>
-                <button type="button" onClick={() => decide(candidate.id, "keep_restricted")}>
+                <button type="button" className="review-action review-action--keep-private" onClick={() => decide(candidate.id, "keep_restricted")}>
                   Keep private
                 </button>
-                <button type="button" onClick={() => decide(candidate.id, "dismiss")}>
+                <button type="button" className="review-action review-action--dismiss" onClick={() => decide(candidate.id, "dismiss")}>
                   Dismiss
                 </button>
               </span>
