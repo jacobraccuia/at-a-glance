@@ -727,7 +727,7 @@ struct MacTaskLine: View {
             } label: {
                 Image(systemName: done || poof ? "checkmark.circle.fill" : "circle")
                     .font(.title2.weight(.light))
-                    .foregroundStyle(done || poof ? palette.success : palette.muted.opacity(0.7))
+                    .foregroundStyle(done || poof ? palette.success : palette.muted)
                     .frame(width: 28, height: 28)
                     .scaleEffect(poof ? 1.15 : 1)
             }
@@ -754,7 +754,7 @@ struct MacTaskLine: View {
             .disabled(stamp != nil)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .onTapGesture {
@@ -767,16 +767,10 @@ struct MacTaskLine: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(alignment: .leading) {
-            if overdue && !done {
-                Capsule()
-                    .fill(late)
-                    .frame(width: 4)
-                    .padding(.vertical, 10)
-                    .padding(.leading, 3)
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(poof ? palette.success.opacity(0.28) : palette.border))
+        // Late lines get a soft rose edge that follows the rounded corners.
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(
+            poof ? palette.success.opacity(0.28) : overdue && !done ? palette.danger.opacity(0.5) : palette.border
+        ))
         .offset(y: poof ? -8 : 0)
         .animation(.easeOut(duration: 0.55), value: poof)
         .overlay { if poof { MacSparkleBurst(moving: !fading).allowsHitTesting(false) } }
@@ -825,15 +819,8 @@ struct MacTaskLine: View {
         return dayText(deadline, due: true)
     }
 
-    private var late: Color { Color(red: 0.73, green: 0.38, blue: 0.36) }
-
     private func latePill(_ text: String) -> some View {
-        Text(text)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(late)
-            .clipShape(Capsule())
+        pill(text, tint: palette.danger)
     }
 
     private func dayText(_ date: Date, due: Bool) -> String {

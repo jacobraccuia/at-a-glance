@@ -232,7 +232,7 @@ struct TaskBoardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 titleRow
                 if let readWarning, !showingArchive {
                     Button {
@@ -464,7 +464,7 @@ struct TaskBoardView: View {
     }
 
     private var titleRow: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Text(Branding.appName)
                     .font(.system(size: 30, weight: .bold))
@@ -887,9 +887,20 @@ struct TaskDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     card {
-                        TextField("Title", text: $title, axis: .vertical)
-                            .font(.title2.weight(.semibold))
-                            .lineLimit(1...10)
+                        // Done sits beside the title, so the sheet has no empty bar on top.
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            TextField("Title", text: $title, axis: .vertical)
+                                .font(.title2.weight(.semibold))
+                                .lineLimit(1...10)
+                            Button("Done") { save() }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.onAccent)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(palette.accent)
+                                .clipShape(Capsule())
+                                .buttonStyle(.plain)
+                        }
                         TextField("Notes", text: $notes, axis: .vertical)
                             .font(.subheadline)
                             .foregroundStyle(notes.isEmpty ? palette.muted : palette.ink)
@@ -1063,12 +1074,7 @@ struct TaskDetailSheet: View {
                 .padding(.bottom, 24)
             }
             .background(palette.bg)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { Task { await save() } }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .task { await load() }
             .onChange(of: whenOn) { _, on in
                 guard on else { return }
@@ -1172,7 +1178,8 @@ struct TaskDetailSheet: View {
         dismiss()
     }
 
-    private func save() async {
+    /// Closes right away; the edits save and the board refreshes behind it.
+    private func save() {
         struct Body: Encodable {
             let title: String
             let notes: String
@@ -1197,12 +1204,18 @@ struct TaskDetailSheet: View {
             hardDeadline: deadlineOn ? ISO8601.string(deadline) : nil,
             deadlineSource: deadlineOn ? "explicit" : nil
         )
-        let _: TaskItem? = try? await model.api.patch("tasks/\(task.id)", body: body)
-        if repeatReady {
-            let _: TaskItem? = try? await model.api.patch("tasks/\(task.id)", body: repeatBody)
-        }
-        await onChange()
+        let api = model.api
+        let id = task.id
+        let repeatWrite = repeatReady ? repeatBody : nil
+        let refresh = onChange
         dismiss()
+        Task {
+            let _: TaskItem? = try? await api.patch("tasks/\(id)", body: body)
+            if let repeatWrite {
+                let _: TaskItem? = try? await api.patch("tasks/\(id)", body: repeatWrite)
+            }
+            await refresh()
+        }
     }
 
     private var repeatBody: RepeatWrite {
