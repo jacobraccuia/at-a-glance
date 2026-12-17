@@ -294,6 +294,13 @@ final class AppModel: ObservableObject {
 
     /// Keep the same row, then let the next list drop it once the real id is present.
     func commitAdds(_ ids: [String], server: [TaskItem]) {
+        // A repeating task shows up as its dated rows after the refresh, not as a one-off row.
+        let repeating = Set(zip(ids, server).filter { $0.1.recurrenceRuleId != nil }.map { $0.0 })
+        if !repeating.isEmpty, ids.count == server.count {
+            localAdds.removeAll { repeating.contains($0.id) }
+            let rest = zip(ids, server).filter { !repeating.contains($0.0) }
+            return commitAdds(rest.map { $0.0 }, server: rest.map { $0.1 })
+        }
         if ids.count == server.count {
             for (id, item) in zip(ids, server) {
                 guard let index = localAdds.firstIndex(where: { $0.id == id }) else { continue }
@@ -303,7 +310,7 @@ final class AppModel: ObservableObject {
             return
         }
         localAdds.removeAll { ids.contains($0.id) }
-        for item in server.reversed() {
+        for item in server.reversed() where item.recurrenceRuleId == nil {
             let id = "local-\(UUID().uuidString)"
             localAdds.insert(LocalAdd(id: id, serverId: item.id, task: copyTask(item, id: id)), at: 0)
         }

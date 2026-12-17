@@ -37,11 +37,23 @@ export interface Task {
   effort: Effort | null;
   waitingOn: string | null;
   recurrenceRuleId: string | null;
+  recurrenceRule?: RecurrenceRule | null;
   snoozedUntil: string | null;
   completedAt: string | null;
   droppedAt: string | null;
   createdAt: string;
   occurrences?: TaskOccurrence[];
+}
+
+export interface RecurrenceRule {
+  frequency: "daily" | "weekly" | "monthly";
+  interval: number;
+  byWeekday: number[];
+  byMonthday: number | null;
+  /** Monthly only: week of the month for byWeekday[0]. 1..5, or -1 for the last. */
+  bySetPos?: number | null;
+  startDate: string;
+  endDate: string | null;
 }
 
 export type OccurrenceStatus = "pending" | "completed" | "skipped";

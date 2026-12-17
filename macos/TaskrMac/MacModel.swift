@@ -102,6 +102,8 @@ struct MacRepeat: Codable {
     var interval: Int
     var byWeekday: [Int]
     var byMonthday: Int?
+    /// Monthly only: week of the month for byWeekday[0]. 1...5, or -1 for the last.
+    var bySetPos: Int? = nil
     var startDate: String
     var endDate: String?
 }
@@ -735,7 +737,14 @@ final class MacModel: ObservableObject {
     }
 
     private func commitAdds(_ ids: [String], server: [MacCaptured]) {
-        let tasks = server.map(\.task)
+        // A repeating task shows up as its dated rows after the reload, not as a one-off row.
+        if ids.count == server.count, server.contains(where: { $0.recurrenceRuleId != nil }) {
+            let repeating = zip(ids, server).filter { $0.1.recurrenceRuleId != nil }.map { $0.0 }
+            localAdds.removeAll { repeating.contains($0.id) }
+            let rest = zip(ids, server).filter { $0.1.recurrenceRuleId == nil }
+            return commitAdds(rest.map { $0.0 }, server: rest.map { $0.1 })
+        }
+        let tasks = server.filter { $0.recurrenceRuleId == nil }.map(\.task)
         if ids.count == tasks.count {
             for (id, item) in zip(ids, tasks) {
                 guard let index = localAdds.firstIndex(where: { $0.id == id }) else { continue }
@@ -891,6 +900,7 @@ struct MacCaptured: Decodable {
     let completedAt: String?
     let createdAt: String?
     let horizon: String?
+    let recurrenceRuleId: String?
 
     var task: MacTask {
         var row = MacTask(id: id, title: title, status: status)
@@ -904,6 +914,7 @@ struct MacCaptured: Decodable {
         row.waitingOn = waitingOn
         row.completedAt = completedAt
         row.createdAt = createdAt
+        row.recurrenceRuleId = recurrenceRuleId
         return row
     }
 }

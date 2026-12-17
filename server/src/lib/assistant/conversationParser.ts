@@ -22,8 +22,13 @@ const CaptureItemSchema = z.object({
   timeMinutes: z.number().int().min(0).max(1439).nullable(),
   // "every Monday" / "every day". "none" for a one-off.
   repeat: z.enum(["none", "daily", "weekly", "monthly"]),
-  // 0=Sunday … 6=Saturday. Null unless repeat is weekly and they named a day.
+  // 0=Sunday … 6=Saturday. The day of a weekly repeat, or the weekday of a
+  // monthly "2nd Friday" repeat. Null otherwise.
   repeatWeekday: z.number().int().min(0).max(6).nullable(),
+  // Monthly only: week of the month for repeatWeekday. 2 = 2nd, -1 = last.
+  repeatWeekOfMonth: z.number().int().min(-1).max(5).nullable(),
+  // Monthly only: a day of the month ("on the 15th").
+  repeatMonthday: z.number().int().min(1).max(31).nullable(),
 });
 
 const AssistantActionSchema = z.discriminatedUnion("type", [
@@ -191,6 +196,9 @@ export async function parseConversationMessage(
     "  A clock time (3pm, 15:00, noon) sets timeMinutes (3pm = 900, noon = 720). No clock → timeMinutes null.",
     "  Recurrence: \"every Monday\" / \"every day\" / \"every month\" sets repeat to weekly/daily/monthly.",
     "  repeatWeekday is 0=Sunday through 6=Saturday (Monday=1). Otherwise repeat is \"none\" and repeatWeekday is null.",
+    "  \"2nd Friday of each month\" / \"last Monday of the month\" is repeat monthly with repeatWeekday",
+    "  (Friday=5) and repeatWeekOfMonth (2nd=2, last=-1). \"on the 15th of every month\" sets repeatMonthday 15.",
+    "  repeatWeekOfMonth and repeatMonthday are null unless the repeat is monthly.",
     "  Strip the schedule words out of cleanTitle (\"Call Mom\", not \"Every Monday call Mom\").",
     "  A repeating task is not also dumped onto Today as a one-off.",
     "- set_estimate: they are correcting duration on an EXISTING task (\"that takes 3 hours, not 30 minutes\",",

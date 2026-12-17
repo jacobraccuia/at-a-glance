@@ -209,6 +209,7 @@ struct CapturedTask: Decodable {
     let waitingOn: String?
     let createdAt: String?
     let horizon: String?
+    let recurrenceRuleId: String?
 
     var task: TaskItem {
         TaskItem(
@@ -224,7 +225,7 @@ struct CapturedTask: Decodable {
             importance: importance ?? .medium,
             effort: effort,
             waitingOn: waitingOn,
-            recurrenceRuleId: nil,
+            recurrenceRuleId: recurrenceRuleId,
             snoozedUntil: nil,
             completedAt: nil,
             createdAt: createdAt

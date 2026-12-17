@@ -47,6 +47,34 @@ enum MacDue {
 
 enum MacRepeatPhrase {
     static let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    static let longNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    /// Week-of-month choices for "the 2nd Friday" repeats. -1 is the last.
+    static let positions: [MacRepeatPosition] = [
+        MacRepeatPosition(value: 1, label: "1st"),
+        MacRepeatPosition(value: 2, label: "2nd"),
+        MacRepeatPosition(value: 3, label: "3rd"),
+        MacRepeatPosition(value: 4, label: "4th"),
+        MacRepeatPosition(value: -1, label: "Last"),
+    ]
+
+    static func positionLabel(_ pos: Int) -> String {
+        positions.first { $0.value == pos }?.label ?? "\(pos)th"
+    }
+
+    /// Day of the month for the Nth weekday (weekday 0 = Sunday), or nil when the month has none.
+    static func nthWeekday(year: Int, month: Int, weekday: Int, pos: Int, in cal: Calendar) -> Int? {
+        guard let first = cal.date(from: DateComponents(year: year, month: month, day: 1)),
+              let dim = cal.range(of: .day, in: .month, for: first)?.count else { return nil }
+        if pos == -1 {
+            guard let last = cal.date(from: DateComponents(year: year, month: month, day: dim)) else { return nil }
+            let lastWeekday = cal.component(.weekday, from: last) - 1
+            return dim - ((lastWeekday - weekday + 7) % 7)
+        }
+        guard (1...5).contains(pos) else { return nil }
+        let firstWeekday = cal.component(.weekday, from: first) - 1
+        let day = 1 + ((weekday - firstWeekday + 7) % 7) + (pos - 1) * 7
+        return day <= dim ? day : nil
+    }
 
     static func nextDate(_ rule: MacRepeat, from today: Date) -> Date? {
         let cal = Calendar.current
@@ -65,6 +93,9 @@ enum MacRepeatPhrase {
             return interval == 1 ? "Every day" : "Every \(interval) days"
         case "monthly":
             let unit = interval == 1 ? "month" : "\(interval) months"
+            if let pos = rule.bySetPos, let weekday = rule.byWeekday.first, longNames.indices.contains(weekday) {
+                return "Every \(unit) on the \(positionLabel(pos).lowercased()) \(longNames[weekday])"
+            }
             if let day = rule.byMonthday { return "Every \(unit) on day \(day)" }
             return "Every \(unit)"
         default:
@@ -93,6 +124,17 @@ enum MacRepeatPhrase {
             let months = (utc.component(.year, from: todayDate) - utc.component(.year, from: start)) * 12
                 + (utc.component(.month, from: todayDate) - utc.component(.month, from: start))
             guard months >= 0, months % interval == 0 else { return false }
+            if let pos = rule.bySetPos {
+                let weekday = rule.byWeekday.first ?? (utc.component(.weekday, from: start) - 1)
+                let wantedDay = nthWeekday(
+                    year: utc.component(.year, from: todayDate),
+                    month: utc.component(.month, from: todayDate),
+                    weekday: weekday,
+                    pos: pos,
+                    in: utc
+                )
+                return wantedDay == utc.component(.day, from: todayDate)
+            }
             let dim = utc.range(of: .day, in: .month, for: todayDate)?.count ?? 31
             return utc.component(.day, from: todayDate) == min(wanted, dim)
         default:
@@ -127,6 +169,7 @@ struct MacRepeatPayload: Encodable {
     let interval: Int
     let byWeekday: [Int]
     let byMonthday: Int?
+    var bySetPos: Int? = nil
     let startDate: String
     let endDate: String?
 }
@@ -144,4 +187,10 @@ struct MacRepeatWrite: Encodable {
     }
 
     private enum CodingKeys: String, CodingKey { case recurrence }
+}
+
+/// One "1st" / "2nd" / "Last" choice for monthly weekday repeats.
+struct MacRepeatPosition: Hashable {
+    let value: Int
+    let label: String
 }

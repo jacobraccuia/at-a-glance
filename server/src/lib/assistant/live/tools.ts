@@ -131,6 +131,8 @@ export async function executeTool(userId: string, name: string, argsJson: string
           notes: str(args.notes) ?? null,
           repeat: repeat === "daily" || repeat === "weekly" || repeat === "monthly" ? repeat : "none",
           repeatWeekday: typeof args.repeatWeekday === "number" ? args.repeatWeekday : null,
+          repeatWeekOfMonth: typeof args.repeatWeekOfMonth === "number" ? args.repeatWeekOfMonth : null,
+          repeatMonthday: typeof args.repeatMonthday === "number" ? args.repeatMonthday : null,
           timeMinutes: typeof args.timeMinutes === "number" ? args.timeMinutes : null,
         });
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
@@ -270,7 +272,9 @@ export const LIVE_TOOLS = [
     importance: { type: "string", enum: ["low", "medium", "high"] },
     notes: { type: "string" },
     repeat: { type: "string", enum: ["none", "daily", "weekly", "monthly"] },
-    repeatWeekday: { type: "integer" },
+    repeatWeekday: { type: "integer", description: "0=Sunday..6=Saturday. The day of a weekly repeat, or the weekday of a monthly '2nd Friday' repeat." },
+    repeatWeekOfMonth: { type: "integer", description: "Monthly only: week of the month for repeatWeekday. 2nd is 2, last is -1." },
+    repeatMonthday: { type: "integer", description: "Monthly only: day of the month, such as 15 for 'the 15th'." },
     timeMinutes: { type: "integer", description: "Minutes after local midnight. 3pm is 900. Omit when no clock time was named." },
   }, ["title"]),
   fn("file_feature", "Save one change to Taskr in Feedback. Use when they want the app itself to gain an ability, say 'feature request', or say 'the app should'. Do not create a task. Do not start the work.", {

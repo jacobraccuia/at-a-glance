@@ -5,7 +5,8 @@ import { requireAuth } from "../middleware/requireAuth.js";
 import { logTaskEvent } from "../lib/taskEvents.js";
 import { ensureDefaultBucket } from "../lib/defaultBucket.js";
 import { listBucketLessons, matchLesson, rememberBucketChoice } from "../lib/assistant/bucketLessons.js";
-import { generateOccurrenceDates } from "../lib/recurrence.js";
+import { attachRepeatRule, materializeRange, OCCURRENCE_HORIZON_DAYS, ruleInput, topUpOccurrences } from "../lib/tasks/repeat.js";
+import { captureRepeat, describeRepeat, stripRepeatPhrase } from "../lib/repeatPhrase.js";
 import {
   addDaysToDateString,
   getCurrentDateInTimeZone,
@@ -32,8 +33,6 @@ const taskListInclude = {
 export const tasksRouter = Router();
 tasksRouter.use(requireAuth);
 
-const OCCURRENCE_HORIZON_DAYS = 90;
-
 async function getUserClock(userId: string): Promise<{ tz: string; weekStartsOn: number }> {
   const prefs = await prisma.userPreferences.findUnique({ where: { userId } });
   return {
@@ -46,27 +45,8 @@ async function materializeOccurrences(taskId: string, recurrenceRuleId: string) 
   const rule = await prisma.recurrenceRule.findUnique({ where: { id: recurrenceRuleId } });
   if (!rule) return;
   const today = new Date().toISOString().slice(0, 10);
-  const horizonEnd = addDaysToDateString(today, OCCURRENCE_HORIZON_DAYS);
-  const dates = generateOccurrenceDates(
-    {
-      frequency: rule.frequency as "daily" | "weekly" | "monthly",
-      interval: rule.interval,
-      byWeekday: rule.byWeekday,
-      byMonthday: rule.byMonthday,
-      startDate: rule.startDate.toISOString().slice(0, 10),
-      endDate: rule.endDate ? rule.endDate.toISOString().slice(0, 10) : null,
-    },
-    rule.startDate.toISOString().slice(0, 10),
-    horizonEnd
-  );
-
-  for (const dateStr of dates) {
-    await prisma.taskOccurrence.upsert({
-      where: { taskId_occurrenceDate: { taskId, occurrenceDate: new Date(`${dateStr}T00:00:00Z`) } },
-      update: {},
-      create: { taskId, occurrenceDate: new Date(`${dateStr}T00:00:00Z`) },
-    });
-  }
+  const input = ruleInput(rule);
+  await materializeRange(prisma, taskId, input, input.startDate, addDaysToDateString(today, OCCURRENCE_HORIZON_DAYS));
 }
 
 // ---------- Create ----------
@@ -76,6 +56,8 @@ const recurrenceSchema = z.object({
   interval: z.number().int().min(1).default(1),
   byWeekday: z.array(z.number().int().min(0).max(6)).optional(),
   byMonthday: z.number().int().min(1).max(31).optional(),
+  // Monthly on the Nth weekday: 1..5, or -1 for the last. Needs one byWeekday.
+  bySetPos: z.number().int().min(-1).max(5).refine((n) => n !== 0).nullable().optional(),
   startDate: z.string(), // YYYY-MM-DD
   endDate: z.string().optional(),
 });
@@ -117,6 +99,7 @@ tasksRouter.post("/", async (req, res) => {
         interval: data.recurrence.interval,
         byWeekday: data.recurrence.byWeekday ?? [],
         byMonthday: data.recurrence.byMonthday,
+        bySetPos: data.recurrence.frequency === "monthly" ? data.recurrence.bySetPos ?? null : null,
         startDate: new Date(`${data.recurrence.startDate}T00:00:00Z`),
         endDate: data.recurrence.endDate ? new Date(`${data.recurrence.endDate}T00:00:00Z`) : undefined,
       },
@@ -324,25 +307,60 @@ tasksRouter.post("/quick-capture", async (req, res) => {
     intents = rawItems.map(() => null);
   }
 
+  const windows = horizonWindows(todayISO, tz, clock.weekStartsOn);
   const createdTasks = [];
   for (let i = 0; i < rawItems.length; i++) {
     // A capture lands on Today unless the caller sends addToToday: false, which keeps it in Later.
     const addToToday = parsed.data.addToToday !== false;
     const requested = parsed.data.bucketId ?? undefined;
     const openBucket = requested && buckets.some((bucket) => bucket.id === requested) ? requested : undefined;
+    // The words the person typed for this item. With several AI-split items
+    // the per-item words are gone, so only the AI's repeat fields count there.
+    const typed = intents[i] ? (rawItems.length === 1 ? text : null) : rawItems[i];
+    const repeat = captureRepeat(typed, intents[i]);
     const data = buildQuickCaptureData(userId, rawItems[i], intents[i], addToToday, todayISO, tz, buckets, lessons, home.id, openBucket);
-    const task = await prisma.task.create({ data });
+    if (repeat) {
+      // A repeating task shows up on its days, not as a dated one-off.
+      data.title = stripRepeatPhrase(data.title);
+      delete data.attentionDate;
+      delete data.hardDeadline;
+      delete data.deadlineSource;
+      data.status = "active";
+    }
+    const created = await prisma.task.create({ data });
+    if (repeat) await attachRepeatRule(prisma, created.id, repeat, todayISO);
     await logTaskEvent(prisma, {
-      taskId: task.id,
+      taskId: created.id,
       userId,
       type: "created",
-      payload: { via: "quick-capture", assisted: Boolean(intents[i]), batchSize: rawItems.length },
+      payload: {
+        via: "quick-capture",
+        assisted: Boolean(intents[i]),
+        batchSize: rawItems.length,
+        ...(repeat ? { repeat: describeRepeat(repeat) } : {}),
+      },
     });
-    createdTasks.push(task);
+    if (!repeat) {
+      createdTasks.push({ ...created, horizon: classifyTask(created, windows) });
+      continue;
+    }
+    const full = await prisma.task.findUniqueOrThrow({
+      where: { id: created.id },
+      include: {
+        recurrenceRule: true,
+        occurrences: { orderBy: { occurrenceDate: "asc" }, take: 1 },
+      },
+    });
+    const first = full.occurrences[0]?.occurrenceDate.toISOString().slice(0, 10);
+    const { occurrences: _occurrences, ...task } = full;
+    createdTasks.push({
+      ...task,
+      horizon: first ? classifyDateString(first, windows) : "later",
+      repeatLine: describeRepeat(repeat),
+    });
   }
 
-  const windows = horizonWindows(todayISO, tz, clock.weekStartsOn);
-  res.status(201).json(createdTasks.map((task) => ({ ...task, horizon: classifyTask(task, windows) })));
+  res.status(201).json(createdTasks);
 });
 
 // ---------- List / views ----------
@@ -394,6 +412,9 @@ tasksRouter.get("/", async (req, res) => {
   if (view === "past" || view === "today" || view === "tomorrow" || view === "nextWeek" || view === "later" || view === "waiting") {
     const horizon = view as HorizonName;
     const now = new Date();
+    if (horizon === "today" || horizon === "tomorrow" || horizon === "nextWeek") {
+      await topUpOccurrences(prisma, userId, today);
+    }
     const bucketAnd = Array.isArray(baseWhere.AND) ? (baseWhere.AND as object[]) : [];
     const openTasks = await prisma.task.findMany({
       where: {
@@ -520,6 +541,7 @@ async function applyRecurrence(taskId: string, recurrence: z.infer<typeof recurr
       interval: recurrence.interval,
       byWeekday: recurrence.byWeekday ?? [],
       byMonthday: recurrence.byMonthday,
+      bySetPos: recurrence.frequency === "monthly" ? recurrence.bySetPos ?? null : null,
       startDate: new Date(`${recurrence.startDate.slice(0, 10)}T00:00:00Z`),
       endDate: recurrence.endDate ? new Date(`${recurrence.endDate.slice(0, 10)}T00:00:00Z`) : null,
     },
