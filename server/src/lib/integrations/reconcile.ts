@@ -92,6 +92,7 @@ export async function upsertCandidateFromDraft(input: {
         publishedTitle: input.preview.title,
         publishedNextStep: input.preview.nextStep,
         publishedContact: input.preview.contact,
+        publishedDescription: input.preview.description,
         publicationOutcome: "review",
         reviewState: "pending",
         evidence: {
@@ -139,6 +140,7 @@ export async function upsertCandidateFromDraft(input: {
         publishedTitle: input.preview.title,
         publishedNextStep: input.preview.nextStep,
         publishedContact: input.preview.contact,
+        publishedDescription: input.preview.description,
         publicationOutcome: input.preview.outcome,
         reviewState: input.preview.outcome === "publish" ? "approved" : "pending",
         evidence: {
@@ -173,6 +175,7 @@ export async function upsertCandidateFromDraft(input: {
       publishedTitle: input.preview.title,
       publishedNextStep: input.preview.nextStep,
       publishedContact: input.preview.contact,
+      publishedDescription: input.preview.description,
       publicationOutcome: input.preview.outcome,
       reviewState: input.preview.outcome === "publish" ? "approved" : "pending",
       evidence: {
