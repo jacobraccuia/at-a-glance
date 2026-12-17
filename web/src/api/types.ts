@@ -24,6 +24,8 @@ export interface Task {
   id: string;
   title: string;
   notes: string | null;
+  /** Prep runs for this task, newest state per version. */
+  preps?: { mode: "short" | "full"; status: "running" | "done" | "failed"; updatedAt: string }[];
   status: TaskStatus;
   bucketId: string | null;
   bucket?: Bucket | null;
@@ -103,7 +105,7 @@ export interface TaskPrep {
   mode: PrepMode;
   status: "running" | "done" | "failed";
   context: string | null;
-  result: PrepResult | null;
+  result: (PrepResult & { added?: number[] }) | null;
   error: string | null;
   updatedAt: string;
 }

@@ -53,7 +53,7 @@ describe("publish and exclusion", () => {
         title: "Contact Blackstone",
         nextStep: "Contact Blackstone",
         contact: "Blackstone",
-        description: null,
+        description: "Blackstone asked for the updated model before the Monday call.",
         outcome: "publish",
         reason: "test",
       },
@@ -69,6 +69,7 @@ describe("publish and exclusion", () => {
     });
     expect(task?.title).toBe("Contact Blackstone");
     expect(task?.notes).toContain("Contact Blackstone");
+    expect(task?.notes?.startsWith("Blackstone asked for the updated model")).toBe(true);
     expect(task?.notes).not.toContain("RESTRICTED_EVIDENCE_TEXT");
     expect(task?.bucket?.name).toBe("Work");
     expect(task?.attentionDate).toBeNull();

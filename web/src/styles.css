@@ -2498,24 +2498,41 @@ button.task-title:active {
 
 /* ---------- Prep ---------- */
 
-.prep-head {
+.prep-inline {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
-.prep-head h3 {
-  margin: 0;
-  font-size: 1rem;
+.prep-inline-head,
+.prep-start,
+.prep-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.prep-inline-head {
+  justify-content: space-between;
+}
+
+.prep-item-head {
+  justify-content: space-between;
 }
 
 .prep-tabs {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 
 .prep-tabs button {
-  flex: 1;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
 }
 
 .prep-tabs button.on {
@@ -2525,26 +2542,14 @@ button.task-title:active {
   font-weight: 600;
 }
 
-.prep-body section {
-  margin-top: 14px;
-}
-
-.prep-body h4 {
-  margin: 0 0 6px;
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted, #667);
-}
-
 .prep-overview {
-  margin: 12px 0 0;
+  margin: 0 0 8px;
   line-height: 1.5;
 }
 
 .prep-items,
 .prep-plain {
-  margin: 0;
+  margin: 0 0 8px;
   padding-left: 20px;
   line-height: 1.45;
 }
@@ -2566,5 +2571,16 @@ button.task-title:active {
 .prep-caveats {
   background: var(--accent-soft);
   border-radius: var(--radius-sm);
-  padding: 10px 12px;
+  padding: 8px 10px 0;
+  margin-bottom: 8px;
+}
+
+.prep-inline .link-button {
+  margin-top: 0;
+  min-height: 0;
+  padding: 4px 6px;
+}
+
+.prep-context {
+  width: 100%;
 }

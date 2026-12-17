@@ -420,7 +420,7 @@ connectionsRouter.post("/candidates/:id/decide", async (req, res) => {
     title: parsed.data.title ?? candidate.publishedTitle ?? candidate.title,
     nextStep: parsed.data.nextStep !== undefined ? parsed.data.nextStep : candidate.publishedNextStep,
     contact: parsed.data.contact !== undefined ? parsed.data.contact : candidate.publishedContact,
-    description: null,
+    description: candidate.publishedDescription,
     outcome: "publish" as const,
     reason: parsed.data.action === "complete" ? "Reviewer marked it already done" : "Reviewer approved publication",
   };

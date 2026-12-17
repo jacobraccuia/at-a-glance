@@ -22,6 +22,7 @@ const candidate = {
   speakerLabel: null,
   containsRestrictedHint: false,
   details: ["Add Q3 numbers", "Fix the logo on slide 4"],
+  summary: "  Sam asked for the deck before Thursday's board prep.  ",
 };
 
 describe("meeting extraction", () => {
@@ -60,6 +61,7 @@ describe("meeting extraction", () => {
     if (!result.ok) return;
     expect(result.data.candidates).toHaveLength(1);
     expect(result.data.candidates[0].details).toHaveLength(8);
+    expect(result.data.candidates[0].summary).toBe("Sam asked for the deck before Thursday's board prep.");
     expect(result.data.notes).toHaveLength(25);
     expect(result.data.notes?.[0]).toBe("Note 0");
   });

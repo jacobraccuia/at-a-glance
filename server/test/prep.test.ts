@@ -119,8 +119,15 @@ describe("prep routes", () => {
     expect(started.body.short.status).toBe("running");
     expect(started.body.short.context).toBe("Brooklyn");
 
+    // The route starts a real run in the background. With no model key it fails on its own;
+    // wait for that so it cannot race the fake run below.
+    let row = await prisma.taskPrep.findUniqueOrThrow({ where: { taskId_mode: { taskId, mode: "short" } } });
+    for (let i = 0; i < 100 && row.status === "running"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      row = await prisma.taskPrep.findUniqueOrThrow({ where: { id: row.id } });
+    }
+
     // Run the research step directly with a fake model so the test makes no network calls.
-    const row = await prisma.taskPrep.findUniqueOrThrow({ where: { taskId_mode: { taskId, mode: "short" } } });
     await prisma.taskPrep.update({ where: { id: row.id }, data: { status: "running", error: null } });
     await completePrep(row.id, async () => ({ ok: true, result: parsePrepOutput(JSON.stringify(sample)) as PrepResult, modelId: "fake" }));
 
@@ -128,6 +135,28 @@ describe("prep routes", () => {
     expect(done.body.short.status).toBe("done");
     expect(done.body.short.result.options[0].title).toBe("Park Slope Dermatology");
     expect(done.body.notes).toBe(`No derm yet\n\nPrep: ${sample.summary}`);
+  });
+
+  it("shows the Prep state on the task in lists", async () => {
+    const list = await agent.get("/api/tasks?view=all");
+    const rows = Array.isArray(list.body) ? list.body : list.body.tasks ?? [];
+    const row = rows.find((t: { id: string }) => t.id === taskId);
+    expect(row?.preps).toEqual([expect.objectContaining({ mode: "short", status: "done" })]);
+  });
+
+  it("turns a step into its own task once", async () => {
+    const res = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "short", index: 0 });
+    expect(res.status).toBe(201);
+    expect(res.body.task.title).toBe("Check your plan");
+    expect(res.body.task.notes).toContain("Step from: Book dermatologist");
+    expect(res.body.short.result.added).toEqual([0]);
+
+    const again = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "short", index: 0 });
+    expect(again.status).toBe(409);
+    const missing = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "short", index: 9 });
+    expect(missing.status).toBe(404);
+    const noFull = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "full", index: 0 });
+    expect(noFull.status).toBe(404);
   });
 
   it("rejects an unknown mode and another person's task", async () => {

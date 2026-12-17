@@ -748,6 +748,7 @@ struct MacTaskLine: View {
                     if hasMeta { meta }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(stamp != nil)
@@ -755,6 +756,10 @@ struct MacTaskLine: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture {
+            if stamp == nil { open() }
+        }
         .background {
             ZStack {
                 palette.surface
@@ -784,6 +789,7 @@ struct MacTaskLine: View {
             || whenLabel != nil
             || !(task.waitingOn ?? "").isEmpty || !(task.notes ?? "").isEmpty
             || task.featureRequest != nil
+            || PrepMark.label(task.preps) != nil
             || (done && ISO.doneIn(from: task.createdAt, to: task.completedAt) != nil)
     }
 
@@ -806,6 +812,7 @@ struct MacTaskLine: View {
             if let bucket = task.bucket, !bucket.name.isEmpty { bucketPill(bucket) }
             if let notes = task.notes, !notes.isEmpty { pill("Has notes") }
             if let mark = task.featureRequest { featurePill(mark) }
+            if let prep = PrepMark.label(task.preps) { pill(prep) }
         }
         .font(.caption2)
     }

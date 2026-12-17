@@ -69,6 +69,7 @@ struct MacTask: Codable, Identifiable {
     var recurrenceRuleId: String?
     var recurrenceRule: MacRepeat?
     var featureRequest: MacFeature?
+    var preps: [PrepMark]?
 
     init(id: String, title: String, status: String) {
         self.id = id
@@ -89,6 +90,7 @@ struct MacTask: Codable, Identifiable {
         self.recurrenceRuleId = nil
         self.recurrenceRule = nil
         self.featureRequest = nil
+        self.preps = nil
     }
 }
 

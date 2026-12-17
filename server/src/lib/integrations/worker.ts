@@ -261,6 +261,12 @@ async function processJob(job: Claimed) {
       return;
     }
 
+    // Task notes name the meeting they came from, so record its title before publishing.
+    const meetingTitle = meta.title ?? content.title ?? null;
+    if (meetingTitle) {
+      await prisma.sourceRecord.update({ where: { id: job.sourceId }, data: { eligibleTitle: meetingTitle } });
+    }
+
     const sourceText = `${content.notesText}\n${content.transcriptText}`;
     let createdForNotice = 0;
 
@@ -272,6 +278,7 @@ async function processJob(job: Claimed) {
         title: raw.title,
         nextStep: nextStepWithDetails(raw.nextStep, raw.details),
         contact: raw.contact,
+        description: raw.summary ?? null,
         group: raw.group,
         ownershipConfidence: raw.ownershipConfidence,
         ownershipNote: raw.ownershipNote,

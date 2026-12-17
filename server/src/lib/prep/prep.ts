@@ -66,6 +66,8 @@ export const prepResultSchema = z.object({
   caveats: z.array(z.string()).transform(clip(6)),
   /** Details that would make the next run better, such as a city or insurer. */
   questions: z.array(z.string()).transform(clip(4, 200)),
+  /** Indexes of steps the person already turned into their own tasks. Set by Taskr, not the model. */
+  added: z.array(z.number().int()).optional(),
 });
 
 export type PrepResult = z.infer<typeof prepResultSchema>;
@@ -297,4 +299,10 @@ export async function completePrep(prepId: string, research: typeof researchTask
       await tx.task.update({ where: { id: task.id }, data: { notes: mergePrepNote(task.notes, outcome.result.summary) } });
     }
   });
+}
+
+/** A step as its own task: the step's title, and its detail and link in the notes. */
+export function stepTaskFields(step: { title: string; detail: string; url: string | null }, parentTitle: string) {
+  const notes = [step.detail, step.url, `Step from: ${parentTitle}`].filter(Boolean).join("\n\n");
+  return { title: step.title.slice(0, 500), notes: notes.slice(0, 4000) };
 }
