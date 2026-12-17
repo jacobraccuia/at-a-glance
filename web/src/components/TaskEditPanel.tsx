@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { Bucket, Task } from "../api/types";
 import { doneIn } from "../lib/doneIn";
 import { TaskDetailsFields, type TaskDetailsValue } from "./TaskDetailsFields";
+import { PrepPanel } from "./PrepPanel";
 
 function toDatetimeLocal(iso: string | null): string {
   if (!iso) return "";
@@ -37,6 +38,7 @@ export function TaskEditPanel({ task, buckets, onSaved, onClose, onDelete }: Pro
   const [values, setValues] = useState<TaskDetailsValue>(valuesFromTask(task));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [prepOpen, setPrepOpen] = useState(false);
 
   async function save() {
     setSaving(true);
@@ -63,6 +65,29 @@ export function TaskEditPanel({ task, buckets, onSaved, onClose, onDelete }: Pro
     }
   }
 
+  async function openPrep() {
+    // Save typed notes first, so Prep reads them and its summary line lands after them.
+    if (values.notes !== (task.notes ?? "")) {
+      try {
+        await api.patch(`/tasks/${task.id}`, { notes: values.notes || null });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to save notes");
+        return;
+      }
+    }
+    setPrepOpen(true);
+  }
+
+  if (prepOpen) {
+    return (
+      <PrepPanel
+        task={{ ...task, title: title.trim() || task.title }}
+        onNotes={(notes) => setValues((v) => (v.notes === (notes ?? "") ? v : { ...v, notes: notes ?? "" }))}
+        onBack={() => setPrepOpen(false)}
+      />
+    );
+  }
+
   return (
     <div className="task-edit-panel">
       <label className="task-field-label">
@@ -80,6 +105,9 @@ export function TaskEditPanel({ task, buckets, onSaved, onClose, onDelete }: Pro
         </button>
         <button onClick={onClose} disabled={saving}>
           Close
+        </button>
+        <button onClick={() => void openPrep()} disabled={saving} title="Research this task on the web">
+          Prep
         </button>
         <button className="danger" onClick={onDelete} disabled={saving}>
           Delete

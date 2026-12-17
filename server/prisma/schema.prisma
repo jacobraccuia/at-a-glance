@@ -245,6 +245,7 @@ model Task {
   events      TaskEvent[]
   sourceLinks TaskSourceLink[]
   featureRequest FeatureRequest?
+  preps          TaskPrep[]
 
   @@unique([userId, externalKey])
   @@index([userId, status])
@@ -732,4 +733,36 @@ model LedgerImport {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
+}
+
+enum PrepMode {
+  short
+  full
+}
+
+enum PrepStatus {
+  running
+  done
+  failed
+}
+
+/// Research the assistant did for one task, on request. Short is quick help;
+/// full is A-to-Z steps. One row per task and mode; a new run replaces it.
+model TaskPrep {
+  id        String     @id @default(uuid())
+  taskId    String
+  task      Task       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  mode      PrepMode
+  status    PrepStatus @default(running)
+  /// What the person added before running it, such as their city or insurer.
+  context   String?
+  result    Json?
+  error     String?
+  modelId   String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@unique([taskId, mode])
+  @@index([userId])
 }

@@ -2494,3 +2494,76 @@ button.task-title:active {
 .review-action--dismiss {
   background: #b91c1c;
 }
+
+/* ---------- Prep ---------- */
+
+.prep-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.prep-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.prep-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.prep-tabs button {
+  flex: 1;
+}
+
+.prep-tabs button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.prep-body section {
+  margin-top: 14px;
+}
+
+.prep-body h4 {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #667);
+}
+
+.prep-overview {
+  margin: 12px 0 0;
+  line-height: 1.5;
+}
+
+.prep-items,
+.prep-plain {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.45;
+}
+
+.prep-items li {
+  margin-bottom: 10px;
+}
+
+.prep-items p {
+  margin: 2px 0;
+}
+
+.prep-items a,
+.prep-plain a {
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+
+.prep-caveats {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
