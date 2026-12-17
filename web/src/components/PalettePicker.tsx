@@ -3,33 +3,36 @@ import {
   PALETTES,
   applyPalette,
   readPaletteChoice,
-  resolvePalette,
+  readSkyStyle,
   savePaletteChoice,
+  saveSkyStyle,
   type PaletteChoice,
-  type PaletteId,
 } from "../theme/palette";
+import { SKY_STYLES, type SkyStyle } from "../theme/sky";
 
 export function PalettePicker() {
   const [choice, setChoice] = useState<PaletteChoice>(() => readPaletteChoice());
-  const [active, setActive] = useState<PaletteId>(() => resolvePalette(readPaletteChoice()));
+  const [style, setStyle] = useState<SkyStyle>(() => readSkyStyle());
 
   useEffect(() => {
-    setActive(applyPalette(choice));
-    if (choice !== "auto") return;
-    const tick = window.setInterval(() => setActive(applyPalette("auto")), 60_000);
-    return () => window.clearInterval(tick);
+    applyPalette(choice);
   }, [choice]);
 
   function pick(next: PaletteChoice) {
     setChoice(next);
-    setActive(savePaletteChoice(next));
+    savePaletteChoice(next);
+  }
+
+  function pickStyle(next: SkyStyle) {
+    setStyle(next);
+    saveSkyStyle(next);
   }
 
   return (
     <section className="palette-picker" aria-label="Background">
       <div className="palette-picker-head">
         <h2 className="settings-subhead">Background</h2>
-        <span className="muted small">{choice === "auto" ? `Auto · ${labelFor(active)}` : "Pinned"}</span>
+        <span className="muted small">{choice === "auto" ? "Moving sky" : "Stays put"}</span>
       </div>
       <div className="palette-row">
         <button
@@ -38,8 +41,9 @@ export function PalettePicker() {
           onClick={() => pick("auto")}
           aria-pressed={choice === "auto"}
         >
-          <span className="palette-swatch-sky auto-sky" aria-hidden />
+          <span className={`palette-swatch-sky auto-sky auto-sky-${style}`} aria-hidden />
           <span>Auto</span>
+          <span className="muted small">Moves all day</span>
         </button>
         {PALETTES.map((p) => (
           <button
@@ -55,10 +59,22 @@ export function PalettePicker() {
           </button>
         ))}
       </div>
+      {choice === "auto" && (
+        <div className="sky-styles" role="group" aria-label="How the sky moves">
+          {SKY_STYLES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`view-chip${style === s.id ? " active" : ""}`}
+              onClick={() => pickStyle(s.id)}
+              aria-pressed={style === s.id}
+              title={s.hint}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   );
-}
-
-function labelFor(id: PaletteId): string {
-  return PALETTES.find((p) => p.id === id)?.label ?? id;
 }

@@ -69,7 +69,7 @@ struct MacTalk: View {
             .padding(16)
         }
         .frame(width: 440, height: 520)
-        .background(palette.bg)
+        .background { MacSky(palette: palette) }
         .task { await load() }
     }
 

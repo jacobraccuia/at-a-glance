@@ -6,7 +6,8 @@ import { createGuestUser, publicUser } from "../lib/guest.js";
 import { ensureDefaultBucket } from "../lib/defaultBucket.js";
 import { GoogleAuthError, signInWithGoogle, verifyGoogleIdToken } from "../lib/googleAccount.js";
 
-const looks = ["auto", "clear", "warm", "dusk"] as const;
+// auto is the moving sky (always dark). auto-* are its other styles. The rest stay put.
+const looks = ["auto", "auto-light", "auto-daynight", "auto-system", "night", "clear", "warm", "dusk"] as const;
 const homes = ["all", "today"] as const;
 
 type Prefs = {

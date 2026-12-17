@@ -111,7 +111,7 @@ struct MacDetail: View {
                                         .padding(.vertical, 6)
                                         .frame(maxWidth: .infinity)
                                         .background(on ? palette.accent : palette.bg)
-                                        .foregroundStyle(on ? Color.white : palette.ink)
+                                        .foregroundStyle(on ? palette.onAccent : palette.ink)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
                                 }
@@ -200,7 +200,7 @@ struct MacDetail: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.bg)
+        .background { MacSky(palette: palette) }
         .task(id: task.id) { load() }
         .sheet(isPresented: $showPrep) {
             MacPrepView(taskId: task.id, title: title.isEmpty ? task.title : title) { serverNotes in

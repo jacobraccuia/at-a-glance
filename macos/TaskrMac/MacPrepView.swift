@@ -100,7 +100,7 @@ struct MacPrepView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                             .background(palette.accent)
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(palette.onAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
@@ -123,7 +123,7 @@ struct MacPrepView: View {
             .padding(16)
             .padding(.bottom, 24)
         }
-        .background(palette.bg)
+        .background { MacSky(palette: palette) }
         .safeAreaInset(edge: .top) {
             HStack {
                 Text("Prep").font(.headline)

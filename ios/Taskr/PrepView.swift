@@ -98,7 +98,7 @@ struct PrepView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                             .background(palette.accent)
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(palette.onAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                 }

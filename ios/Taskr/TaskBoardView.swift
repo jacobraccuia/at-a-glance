@@ -204,8 +204,8 @@ struct TaskBoardView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border))
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(palette.border))
             .padding(.top, 8)
         }
     }
@@ -467,7 +467,8 @@ struct TaskBoardView: View {
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 10) {
                 Text(Branding.appName)
-                    .font(.title2.weight(.bold))
+                    .font(.system(size: 30, weight: .bold))
+                    .kerning(-0.6)
                     .foregroundStyle(palette.ink)
                 Spacer(minLength: 8)
                 headerCircle("checklist", model.picking ? "Cancel select" : "Select", on: model.picking) {
@@ -492,13 +493,12 @@ struct TaskBoardView: View {
                 Button {
                     accountOpen = true
                 } label: {
-                    Image(systemName: "person.circle")
-                        .font(.title3)
-                        .frame(width: 48, height: 48)
+                    Image(systemName: "person")
+                        .font(.body.weight(.medium))
+                        .frame(width: 42, height: 42)
                         .foregroundStyle(palette.ink)
-                        .background(palette.surface)
+                        .background(palette.chip)
                         .clipShape(Circle())
-                        .overlay(Circle().stroke(palette.border))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Account")
@@ -538,6 +538,7 @@ struct TaskBoardView: View {
                 .lineLimit(1)
             Image(systemName: "chevron.down")
                 .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
         }
         .foregroundStyle(palette.ink)
         .padding(.vertical, 10)
@@ -546,12 +547,11 @@ struct TaskBoardView: View {
     private func headerCircle(_ symbol: String, _ label: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .frame(width: 48, height: 48)
+                .font(.body.weight(.medium))
+                .frame(width: 42, height: 42)
                 .foregroundStyle(on ? palette.accent : palette.ink)
-                .background(palette.surface)
+                .background(on ? palette.accentSoft : palette.chip)
                 .clipShape(Circle())
-                .overlay(Circle().stroke(on ? palette.accent : palette.border))
         }
         .accessibilityLabel(label)
     }
@@ -563,8 +563,8 @@ struct TaskBoardView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(on ? palette.accent : palette.surface)
-                .foregroundStyle(on ? Color.white : palette.ink)
+                .background(on ? palette.accent : palette.chip)
+                .foregroundStyle(on ? palette.onAccent : palette.ink)
                 .clipShape(Capsule())
         }
     }
@@ -800,8 +800,8 @@ private struct PulseCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border))
+        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(palette.border))
     }
 
     private func cell(_ label: String, value: String, note: String, tint: Color) -> some View {
@@ -946,8 +946,8 @@ struct TaskDetailSheet: View {
                                         .padding(.vertical, 6)
                                         .frame(maxWidth: .infinity)
                                         .background(on ? palette.accent : palette.bg)
-                                        .foregroundStyle(on ? Color.white : palette.ink)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .foregroundStyle(on ? palette.onAccent : palette.ink)
+                                        .clipShape(Capsule())
                                     }
                                 }
                             }
@@ -1089,8 +1089,8 @@ struct TaskDetailSheet: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(palette.border))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(palette.border))
     }
 
     private var divider: some View {

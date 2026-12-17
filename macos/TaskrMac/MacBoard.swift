@@ -75,7 +75,8 @@ struct MacBoard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Taskr")
-                    .font(.title3.weight(.bold))
+                    .font(.system(size: 26, weight: .bold))
+                    .kerning(-0.5)
                     .foregroundStyle(palette.ink)
                 Spacer()
                 icon("checklist", model.picking ? "Cancel select" : "Select", on: model.picking) {
@@ -485,12 +486,14 @@ struct MacBoard: View {
                 Button {
                     model.talkOpen = true
                 } label: {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 40, height: 40)
+                    Label("Talk", systemImage: "waveform")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .frame(height: 38)
                         .background(model.talkOpen ? palette.danger : palette.accent)
-                        .foregroundStyle(.white)
-                        .clipShape(Circle())
+                        .foregroundStyle(palette.onAccent)
+                        .clipShape(Capsule())
+                        .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
                 .help("Talk")
@@ -505,22 +508,25 @@ struct MacBoard: View {
                     } label: {
                         Image(systemName: "arrow.right")
                             .font(.body.weight(.semibold))
-                            .frame(width: 32, height: 32)
-                            .background(palette.accent)
-                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(draft.isEmpty ? palette.chip : palette.accent)
+                            .foregroundStyle(draft.isEmpty ? palette.muted : palette.onAccent)
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .padding(8)
+                .padding(.leading, 8)
+                .padding(5)
                 .background(palette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(palette.border))
             }
         }
         .padding(12)
-        .background(palette.bg)
+        .background {
+            LinearGradient(colors: [palette.bg.opacity(0), palette.bg], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.35))
+        }
     }
 
     private func send() async {
@@ -652,7 +658,7 @@ struct MacBoard: View {
                 Circle().fill(dot).frame(width: 8, height: 8)
             }
             // Menu already draws one caret — don't add another.
-            Text(title).font(.headline).lineLimit(1)
+            Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
         }
         .foregroundStyle(palette.ink)
     }
@@ -660,10 +666,11 @@ struct MacBoard: View {
     private func icon(_ symbol: String, _ help: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.title2.weight(.semibold))
-                .frame(width: 40, height: 40)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 30, height: 30)
                 .foregroundStyle(on ? palette.accent : palette.ink)
-                .contentShape(Rectangle())
+                .background(on ? palette.accent.opacity(0.16) : palette.chip, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -675,10 +682,9 @@ struct MacBoard: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(on ? palette.accent : palette.surface)
-                .foregroundStyle(on ? Color.white : palette.ink)
+                .background(on ? palette.accent : palette.chip)
+                .foregroundStyle(on ? palette.onAccent : palette.ink)
                 .clipShape(Capsule())
-                .overlay(Capsule().stroke(palette.border))
         }
         .buttonStyle(.plain)
     }
@@ -720,8 +726,8 @@ struct MacTaskLine: View {
                 Task { await mark() }
             } label: {
                 Image(systemName: done || poof ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(done || poof ? palette.success : palette.muted)
+                    .font(.title2.weight(.light))
+                    .foregroundStyle(done || poof ? palette.success : palette.muted.opacity(0.7))
                     .frame(width: 28, height: 28)
                     .scaleEffect(poof ? 1.15 : 1)
             }
@@ -730,7 +736,7 @@ struct MacTaskLine: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(task.title)
-                        .font(.body)
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(done || stamp != nil ? palette.ink.opacity(0.82) : palette.ink)
                         .strikethrough(done || stamp != nil, color: palette.muted.opacity(0.45))
                         .multilineTextAlignment(.leading)
@@ -746,7 +752,8 @@ struct MacTaskLine: View {
             .buttonStyle(.plain)
             .disabled(stamp != nil)
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
@@ -754,7 +761,7 @@ struct MacTaskLine: View {
                 if poof { palette.success.opacity(0.12) }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(alignment: .leading) {
             if overdue && !done {
                 Capsule()
@@ -764,7 +771,7 @@ struct MacTaskLine: View {
                     .padding(.leading, 3)
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(poof ? palette.success.opacity(0.28) : palette.border))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(poof ? palette.success.opacity(0.28) : palette.border))
         .offset(y: poof ? -8 : 0)
         .animation(.easeOut(duration: 0.55), value: poof)
         .overlay { if poof { MacSparkleBurst(moving: !fading).allowsHitTesting(false) } }
@@ -788,10 +795,10 @@ struct MacTaskLine: View {
 
     private var meta: some View {
         HStack(spacing: 6) {
-            if task.importance == "high" { pill("Important") }
+            if task.importance == "high" { pill("Important", tint: palette.lilac) }
             if let effort = task.effort { pill("\(effort.capitalized) effort") }
             if overdue && !done { latePill("Overdue") }
-            if let label = overdueNote ?? whenLabel { pill(label) }
+            if let label = overdueNote ?? whenLabel { pill(label, tint: palette.amber) }
             if let schedule { pill(schedule) }
             if let wait = task.waitingOn, !wait.isEmpty { pill("Waiting: \(wait)") }
             if let minutes = task.estimateMinutes { pill("~\(minutes)m") }
@@ -829,13 +836,15 @@ struct MacTaskLine: View {
         return due ? "Due \(text)" : text
     }
 
-    private func pill(_ text: String) -> some View {
+    /// Filled, no outline. Plain pills are quiet; tinted ones take their color.
+    private func pill(_ text: String, tint: Color? = nil) -> some View {
         Text(text)
-            .padding(.horizontal, 6)
+            .fontWeight(.medium)
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(palette.border.opacity(0.45))
+            .background(tint.map { $0.opacity(0.14) } ?? palette.chip)
             .clipShape(Capsule())
-            .foregroundStyle(palette.muted)
+            .foregroundStyle(tint ?? palette.muted)
     }
 
     @ViewBuilder
@@ -849,12 +858,15 @@ struct MacTaskLine: View {
     }
 
     private func bucketPill(_ bucket: MacBucket) -> some View {
-        let chip = MacColors.chip(hex: bucket.color)
+        let rgb = bucket.color.flatMap(MacColors.components)
+        let fill = rgb.map { palette.isDark ? Color(rgb: $0).opacity(0.18) : MacColors.mix($0, (1, 1, 1), towardB: 0.72) }
+        let ink = rgb.map { palette.isDark ? MacColors.mix($0, (1, 1, 1), towardB: 0.35) : MacColors.readable($0) }
         return Text(bucket.name)
-            .foregroundStyle(chip?.ink ?? palette.muted)
-            .padding(.horizontal, 6)
+            .fontWeight(.medium)
+            .foregroundStyle(ink ?? palette.muted)
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(chip?.fill ?? palette.border.opacity(0.45))
+            .background(fill ?? palette.chip)
             .clipShape(Capsule())
     }
 

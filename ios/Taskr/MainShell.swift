@@ -25,7 +25,7 @@ struct MainShell: View {
                     TaskBoardView(view: $boardView, accountOpen: $accountOpen)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.bg)
+                .background { SkyBackdrop().ignoresSafeArea() }
             }
             .ignoresSafeArea(edges: .bottom)
 
@@ -147,9 +147,9 @@ struct MainShell: View {
                 .font(.system(size: 32, weight: .semibold))
                 .frame(width: 72, height: 72)
                 .background(model.talkOpen ? palette.danger : palette.accent)
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.onAccent)
                 .clipShape(Circle())
-                .shadow(color: (model.talkOpen ? palette.danger : palette.accent).opacity(0.28), radius: 8, y: 3)
+                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
         }
         .accessibilityLabel(model.talkOpen ? "Close conversation" : "Talk")
     }
@@ -250,16 +250,17 @@ private struct CaptureBar: View {
                     Image(systemName: "arrow.right")
                         .frame(width: 36, height: 36)
                         .background(palette.accent)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onAccent)
                         .clipShape(Circle())
                 }
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel("Add")
             }
-            .padding(8)
+            .padding(.leading, 10)
+            .padding(6)
             .background(palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(palette.border))
         }
     }
 

@@ -1,0 +1,389 @@
+/* ---------------------------------------------------------------------------
+   The Reso look. Loaded after styles.css. Deleting this file and its import
+   in main.tsx (plus theme/sky.ts) puts the old look back.
+
+   data-theme picks the sky: sky (Auto, moving), night, clear, warm, dusk.
+   data-tone says whether that sky is dark or light, and sets text, cards
+   and controls to match.
+   ------------------------------------------------------------------------ */
+
+/* ---------- Skies ---------- */
+
+:root[data-theme="sky"] {
+  --bg-top: var(--sky-top, #10111f);
+  --bg: var(--sky-bottom, #1a1930);
+  --accent: var(--sky-accent, #a8b6e2);
+  --bg-glow: color-mix(in srgb, var(--sky-accent, #a8b6e2) 12%, transparent);
+}
+
+:root[data-theme="night"] {
+  --bg-top: #0e0f1c;
+  --bg: #17172b;
+  --accent: #a8b6e2;
+  --bg-glow: rgba(150, 150, 205, 0.1);
+}
+
+/* Old light skies keep their colors, a touch softer. */
+:root[data-theme="clear"] {
+  --accent: #4f6fcf;
+}
+:root[data-theme="warm"] {
+  --accent: #2f8a78;
+}
+:root[data-theme="dusk"] {
+  --accent: #6b5bc8;
+}
+
+/* ---------- Tones ---------- */
+
+:root[data-tone="dark"] {
+  --ink: #f1f2f8;
+  --muted: rgba(226, 229, 248, 0.6);
+  --surface: color-mix(in srgb, var(--bg) 90%, #ffffff);
+  --card: rgba(255, 255, 255, 0.06);
+  --card-line: rgba(255, 255, 255, 0.08);
+  --glass: color-mix(in srgb, var(--bg) 92%, transparent);
+  --chip: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.1);
+  --ring: color-mix(in srgb, var(--accent) 45%, transparent);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --on-accent: #15162a;
+  --danger: #f0a3ae;
+  --danger-soft: rgba(240, 163, 174, 0.14);
+  --success: #8cd9ab;
+  --amber: #e3bf8c;
+  --lilac: #cfaee6;
+  --shadow-md: 0 18px 40px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+:root[data-tone="light"] {
+  --ink: #22232e;
+  --muted: rgba(34, 35, 46, 0.6);
+  --surface: color-mix(in srgb, var(--bg) 25%, #ffffff);
+  --card: rgba(255, 255, 255, 0.62);
+  --card-line: rgba(0, 0, 0, 0.06);
+  --glass: color-mix(in srgb, var(--bg) 90%, transparent);
+  --chip: rgba(0, 0, 0, 0.055);
+  --border: rgba(0, 0, 0, 0.09);
+  --ring: rgba(0, 0, 0, 0.22);
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --on-accent: #ffffff;
+  --danger: #b4505c;
+  --danger-soft: rgba(180, 80, 92, 0.1);
+  --success: #3f9a6b;
+  --amber: #a86a1c;
+  --lilac: #8a52b0;
+  --shadow-md: 0 12px 30px rgba(40, 40, 70, 0.1);
+  color-scheme: light;
+}
+
+/* A picked bucket tints the accent and glows at the top of the sky. */
+:root[data-tone="dark"][data-bucket="on"] {
+  --accent: color-mix(in srgb, var(--bucket) 70%, #ffffff);
+  --bg-glow: var(--bucket-glow);
+}
+:root[data-tone="light"][data-bucket="on"] {
+  --accent: color-mix(in srgb, var(--bucket) 78%, #1e1e24);
+  --bg-glow: var(--bucket-glow);
+}
+
+:root[data-tone] {
+  --radius-sm: 14px;
+  --radius-md: 20px;
+  --radius-lg: 24px;
+  --shadow-sm: none;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+}
+
+/* ---------- Background ---------- */
+
+:root[data-tone] body {
+  background-color: var(--bg);
+  transition: background-color 2s linear;
+}
+
+/* A few quiet stars on dark skies, a soft glow on every sky. */
+:root[data-tone] body::before {
+  background:
+    radial-gradient(800px 420px at 50% -120px, var(--bg-glow), transparent 70%),
+    linear-gradient(180deg, var(--bg-top) 0%, var(--bg) 60%);
+}
+:root[data-tone="dark"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.4), transparent 60%),
+    radial-gradient(1px 1px at 78% 9%, rgba(255, 255, 255, 0.35), transparent 60%),
+    radial-gradient(1.2px 1.2px at 63% 27%, rgba(255, 255, 255, 0.25), transparent 60%),
+    radial-gradient(1px 1px at 33% 6%, rgba(255, 255, 255, 0.3), transparent 60%),
+    radial-gradient(1px 1px at 90% 34%, rgba(255, 255, 255, 0.2), transparent 60%),
+    radial-gradient(1px 1px at 6% 41%, rgba(255, 255, 255, 0.2), transparent 60%);
+}
+
+/* ---------- Type ---------- */
+
+:root[data-tone] .board-title-row .brand-mark {
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+:root[data-tone] .view-picker,
+:root[data-tone] .bucket-picker {
+  font-size: 1.22rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+:root[data-tone] .bucket-picker {
+  color: var(--muted);
+}
+:root[data-tone] .view-picker-chevron {
+  color: var(--accent);
+}
+:root[data-tone] .tomorrow-peek h2,
+:root[data-tone] .horizon-stack h2,
+:root[data-tone] .page h1,
+:root[data-tone] .settings-subhead,
+:root[data-tone] .account-block h2 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+:root[data-tone] .tomorrow-peek h2,
+:root[data-tone] .horizon-stack h2 {
+  font-size: 1.12rem;
+  margin-bottom: 10px;
+}
+
+/* ---------- Header buttons ---------- */
+
+:root[data-tone] .header-profile {
+  width: 42px;
+  height: 42px;
+  min-height: 42px;
+  background: var(--chip);
+  border: none;
+  color: var(--ink);
+}
+:root[data-tone] .header-profile svg {
+  width: 19px;
+  height: 19px;
+}
+:root[data-tone] .header-profile:hover {
+  background: color-mix(in srgb, var(--chip) 100%, var(--accent) 12%);
+}
+:root[data-tone] .header-profile.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------- Task cards ---------- */
+
+:root[data-tone] .task-list {
+  gap: 9px;
+}
+:root[data-tone] .task-row {
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius-md);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+}
+:root[data-tone] .swipe-content {
+  background: transparent;
+  padding: 12px 14px;
+}
+/* While swiping, the card needs to cover the colored action behind it. */
+:root[data-tone] .swipe-content[style*="translateX("]:not([style*="translateX(0px)"]) {
+  background: var(--surface);
+}
+:root[data-tone] .task-title {
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+:root[data-tone] .task-row.done .task-title {
+  color: var(--muted);
+}
+
+/* Check circle: a quiet ring, filled mint when done. */
+:root[data-tone] .done-toggle {
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--ring);
+  background: transparent;
+}
+:root[data-tone] .done-toggle:hover {
+  border-color: var(--accent);
+}
+:root[data-tone] .done-toggle.is-done,
+:root[data-tone] .task-row.poof .done-toggle {
+  background: var(--success);
+  color: var(--on-accent);
+}
+
+/* Pills: filled, no outlines, never alarm red. */
+:root[data-tone] .pill {
+  border: none;
+  font-weight: 500;
+  padding: 3px 9px;
+  background: var(--chip);
+  color: var(--muted);
+}
+:root[data-tone] .pill.deadline {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+}
+:root[data-tone] .pill.importance-high {
+  color: var(--lilac);
+  background: color-mix(in srgb, var(--lilac) 14%, transparent);
+}
+:root[data-tone] .pill.recurring {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+:root[data-tone] .pill.waiting {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+  border: none;
+}
+
+/* ---------- Quick add and bottom bar ---------- */
+
+:root[data-tone] .quick-capture textarea {
+  border-radius: 999px;
+  padding: 12px 18px;
+  background: var(--glass);
+  border: 1px solid var(--card-line);
+  color: var(--ink);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+:root[data-tone] .quick-capture textarea::placeholder {
+  color: var(--muted);
+}
+:root[data-tone] .capture-submit {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: none;
+}
+:root[data-tone] .capture-submit:disabled {
+  background: var(--chip);
+  color: var(--muted);
+  opacity: 1;
+}
+:root[data-tone] .capture-mic {
+  background: var(--glass);
+  border: 1px solid var(--card-line);
+}
+
+:root[data-tone] .bottom-nav a {
+  background: var(--glass);
+  border: 1px solid var(--card-line);
+  color: var(--ink);
+}
+:root[data-tone] .bottom-nav a.active {
+  color: var(--accent);
+}
+:root[data-tone] .bottom-nav-mic {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+/* Fade the list out under the floating bar so text never sits behind it. */
+:root[data-tone] .app-shell::after {
+  content: "";
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 170px;
+  z-index: 18;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg) 94%, transparent) 55%);
+}
+
+/* ---------- Controls everywhere ---------- */
+
+:root[data-tone] button {
+  border-radius: 999px;
+  border-color: var(--border);
+}
+:root[data-tone] button:hover {
+  border-color: var(--accent);
+}
+:root[data-tone] input,
+:root[data-tone] select,
+:root[data-tone] textarea {
+  background-color: var(--surface);
+  color: var(--ink);
+  border-color: var(--border);
+  border-radius: var(--radius-sm);
+}
+:root[data-tone] .view-chip {
+  border: none;
+  background: var(--chip);
+  color: var(--ink);
+}
+:root[data-tone] .view-chip.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:root[data-tone] .done-toggle,
+:root[data-tone] .header-profile {
+  border-radius: 50%;
+}
+:root[data-tone] .palette-swatch,
+:root[data-tone] .personality {
+  border-radius: var(--radius-md);
+}
+:root[data-tone] .task-title {
+  border-radius: 0;
+}
+
+:root[data-tone] .personality,
+:root[data-tone] .palette-swatch {
+  background: var(--card);
+  border-color: var(--card-line);
+}
+:root[data-tone] .personality.on,
+:root[data-tone] .palette-swatch.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* ---------- Background picker swatches ---------- */
+
+.sky-night {
+  background: linear-gradient(180deg, #0e0f1c, #17172b);
+}
+.auto-sky,
+.auto-sky-dark {
+  background: linear-gradient(90deg, #10111f, #221b36 25%, #18243a 50%, #182833 62%, #291d32 80%, #10111f);
+}
+.auto-sky-light {
+  background: linear-gradient(90deg, #e4e3f0, #efe4da 25%, #ece8dc 40%, #e1e8f1 55%, #ecdfe0 80%, #e4e3f0);
+}
+.auto-sky-daynight,
+.auto-sky-system {
+  background: linear-gradient(90deg, #10111f, #1d1a33 25%, #efe4d4 27%, #e1e8f2 50%, #e8dcdc 75%, #26243e 78%, #10111f);
+}
+:root[data-tone] .palette-row {
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+.sky-styles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-tone] body {
+    transition: none;
+  }
+}
+
+:root[data-tone] main a:not(.header-profile) {
+  color: var(--accent);
+}
