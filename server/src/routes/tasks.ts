@@ -28,6 +28,7 @@ import { archiveTask, completeTask, dropTask, reopenTask, setHorizon, snoozeTask
 const taskListInclude = {
   bucket: true,
   featureRequest: { select: { status: true, prUrl: true } },
+  preps: { select: { mode: true, status: true, updatedAt: true } },
 } as const;
 
 export const tasksRouter = Router();

@@ -45,6 +45,15 @@ interface Props {
   place?: Place;
 }
 
+/** "Prepping" while a run is going (ignoring one stuck for over 6 minutes), "Prepped" once one is done. */
+function prepLabel(task: Task): string | null {
+  const preps = task.preps ?? [];
+  const fresh = (p: { updatedAt: string }) => Date.now() - new Date(p.updatedAt).getTime() < 6 * 60 * 1000;
+  if (preps.some((p) => p.status === "running" && fresh(p))) return "Prepping";
+  if (preps.some((p) => p.status === "done")) return "Prepped";
+  return null;
+}
+
 export function TaskRow({
   task,
   onComplete,
@@ -194,6 +203,7 @@ export function TaskRow({
                 {task.estimateMinutes != null && <span className="pill">~{task.estimateMinutes}m</span>}
                 {span && <span className="pill">{span}</span>}
                 {task.notes && <span className="pill">Has notes</span>}
+                {prepLabel(task) && <span className="pill">{prepLabel(task)}</span>}
               </div>
             </div>
           </div>
