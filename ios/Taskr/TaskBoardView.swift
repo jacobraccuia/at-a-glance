@@ -881,7 +881,6 @@ struct TaskDetailSheet: View {
     @State private var repeatStart = Date()
     @State private var repeatEnds = false
     @State private var repeatEnd = Date()
-    @State private var showPrep = false
 
     var body: some View {
         NavigationStack {
@@ -895,13 +894,19 @@ struct TaskDetailSheet: View {
                             .font(.subheadline)
                             .foregroundStyle(notes.isEmpty ? palette.muted : palette.ink)
                             .lineLimit(2...5)
-                        Button {
-                            Task { await openPrep() }
-                        } label: {
-                            Label("Prep this task", systemImage: "sparkle.magnifyingglass")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                        }
+                    }
+                    card {
+                        PrepSection(
+                            taskId: task.id,
+                            beforeStart: { await saveNotesForPrep() },
+                            onNotes: { serverNotes in
+                                notes = serverNotes ?? ""
+                                task.notes = serverNotes
+                            },
+                            onTaskAdded: {
+                                NotificationCenter.default.post(name: .taskrTasksChanged, object: nil)
+                            }
+                        )
                     }
                     card {
                         detailRow("Due Date") {
@@ -1065,12 +1070,6 @@ struct TaskDetailSheet: View {
                 }
             }
             .task { await load() }
-            .navigationDestination(isPresented: $showPrep) {
-                PrepView(taskId: task.id, title: title.isEmpty ? task.title : title) { serverNotes in
-                    notes = serverNotes ?? ""
-                    task.notes = serverNotes
-                }
-            }
             .onChange(of: whenOn) { _, on in
                 guard on else { return }
                 when = withTime(when)
@@ -1158,14 +1157,12 @@ struct TaskDetailSheet: View {
     }
 
     /// Save typed notes first, so Prep reads them and its summary line lands after them.
-    private func openPrep() async {
-        if notes != (task.notes ?? "") {
-            struct NotesOnly: Encodable { let notes: String }
-            if let saved: TaskItem = try? await model.api.patch("tasks/\(task.id)", body: NotesOnly(notes: notes)) {
-                task.notes = saved.notes
-            }
-        }
-        showPrep = true
+    private func saveNotesForPrep() async -> Bool {
+        guard notes != (task.notes ?? "") else { return true }
+        struct NotesOnly: Encodable { let notes: String }
+        guard let saved: TaskItem = try? await model.api.patch("tasks/\(task.id)", body: NotesOnly(notes: notes)) else { return false }
+        task.notes = saved.notes
+        return true
     }
 
     private func remove() async {

@@ -38,13 +38,15 @@ See `docs/implementation-plan.md`.
 
 **Live:** https://server-production-1374.up.railway.app
 
-**Prep** is on a task's detail (web, iPhone, Mac). It researches that one
-task on the web and opens a Prep screen. **Quick help** gives a few options,
-next steps and links; **Full steps** lays out every step from start to
-finish. An optional line (city, insurer, budget) sharpens it. One summary
-line goes in the task's notes as `Prep: …` and is replaced on the next run.
-It never claims a provider is in your insurance network; it links the
-insurer's search and says to confirm. Server: `PREP_MODEL` (falls back to
+**Prep** sits inside a task's detail (web, iPhone, Mac), right under the
+title. **Quick help** or **Full steps** starts it in one tap. It researches
+on the server, so you can close the task and come back; the row shows
+Prepping, then Prepped. The answer shows in the task: an overview, the
+steps (each with **+ Task** to make it its own task next to this one), and
+what to check yourself, with options, tips and links under More. + details
+takes a zip code, insurer or budget. One summary line goes in the notes as
+`Prep: …` and is replaced on the next run. It never claims a provider is in
+your insurance network. Server: `PREP_MODEL` (falls back to
 `INTEGRATION_MODEL`) and `OPENAI_API_KEY`; optional `PREP_REASONING`.
 
 Meeting follow-through can add tasks with `POST /api/ingest/meetings`.

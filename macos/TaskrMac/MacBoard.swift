@@ -782,6 +782,7 @@ struct MacTaskLine: View {
             || whenLabel != nil
             || !(task.waitingOn ?? "").isEmpty || !(task.notes ?? "").isEmpty
             || task.featureRequest != nil
+            || PrepMark.label(task.preps) != nil
             || (done && ISO.doneIn(from: task.createdAt, to: task.completedAt) != nil)
     }
 
@@ -804,6 +805,7 @@ struct MacTaskLine: View {
             if let bucket = task.bucket, !bucket.name.isEmpty { bucketPill(bucket) }
             if let notes = task.notes, !notes.isEmpty { pill("Has notes") }
             if let mark = task.featureRequest { featurePill(mark) }
+            if let prep = PrepMark.label(task.preps) { pill(prep) }
         }
         .font(.caption2)
     }

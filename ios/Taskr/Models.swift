@@ -63,6 +63,7 @@ struct TaskItem: Codable, Identifiable {
     var createdAt: String?
     var recurrenceRule: RecurrenceRule? = nil
     var featureRequest: FeatureMark? = nil
+    var preps: [PrepMark]? = nil
 }
 
 struct FeatureMark: Codable {

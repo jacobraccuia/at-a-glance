@@ -137,6 +137,28 @@ describe("prep routes", () => {
     expect(done.body.notes).toBe(`No derm yet\n\nPrep: ${sample.summary}`);
   });
 
+  it("shows the Prep state on the task in lists", async () => {
+    const list = await agent.get("/api/tasks?view=all");
+    const rows = Array.isArray(list.body) ? list.body : list.body.tasks ?? [];
+    const row = rows.find((t: { id: string }) => t.id === taskId);
+    expect(row?.preps).toEqual([expect.objectContaining({ mode: "short", status: "done" })]);
+  });
+
+  it("turns a step into its own task once", async () => {
+    const res = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "short", index: 0 });
+    expect(res.status).toBe(201);
+    expect(res.body.task.title).toBe("Check your plan");
+    expect(res.body.task.notes).toContain("Step from: Book dermatologist");
+    expect(res.body.short.result.added).toEqual([0]);
+
+    const again = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "short", index: 0 });
+    expect(again.status).toBe(409);
+    const missing = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "short", index: 9 });
+    expect(missing.status).toBe(404);
+    const noFull = await agent.post(`/api/tasks/${taskId}/prep/steps`).send({ mode: "full", index: 0 });
+    expect(noFull.status).toBe(404);
+  });
+
   it("rejects an unknown mode and another person's task", async () => {
     const bad = await agent.post(`/api/tasks/${taskId}/prep`).send({ mode: "huge" });
     expect(bad.status).toBe(400);
