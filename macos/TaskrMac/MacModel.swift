@@ -358,7 +358,7 @@ final class MacModel: ObservableObject {
 
     private func applyBoard(_ account: MacUser) {
         applyingBoard = true
-        if let look = account.look, ["auto", "clear", "warm", "dusk"].contains(look) {
+        if let look = account.look, LookCode.all.contains(look) {
             self.look = look
             UserDefaults.standard.set(look, forKey: "taskr.palette")
         }
@@ -404,7 +404,7 @@ final class MacModel: ObservableObject {
             let boardSet: Bool
         }
         let homeValue = home == "today" ? "today" : "all"
-        let lookValue = ["auto", "clear", "warm", "dusk"].contains(look) ? look : "auto"
+        let lookValue = LookCode.all.contains(look) ? look : "auto"
         let body = Body(
             look: lookValue,
             home: homeValue,

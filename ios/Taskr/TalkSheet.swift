@@ -72,7 +72,7 @@ struct TalkSheet: View {
                             .shadow(color: palette.accent.opacity(0.45), radius: mic.hearing || voice.speaking ? 24 : 8)
                         Image(systemName: "mic.fill")
                             .font(.largeTitle)
-                            .foregroundStyle(voice.speaking || mic.hearing ? Color.white : palette.accent)
+                            .foregroundStyle(voice.speaking || mic.hearing ? palette.onAccent : palette.accent)
                     }
                 }
                 .buttonStyle(.plain)

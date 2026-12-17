@@ -1,54 +1,102 @@
-export const PALETTE_STORAGE_KEY = "taskr.palette";
+import { skyAt, type SkyStyle, type Tone } from "./sky";
 
-export type PaletteId = "clear" | "warm" | "dusk";
+export const PALETTE_STORAGE_KEY = "taskr.palette";
+export const SKY_STYLE_STORAGE_KEY = "taskr.skyStyle";
+
+export type PaletteId = "night" | "clear" | "warm" | "dusk";
 export type PaletteChoice = "auto" | PaletteId;
 
 export const PALETTES: { id: PaletteId; label: string; hint: string }[] = [
+  { id: "night", label: "Night", hint: "Soft indigo" },
   { id: "clear", label: "Clear", hint: "Daylight" },
   { id: "warm", label: "Warm", hint: "Morning" },
   { id: "dusk", label: "Dusk", hint: "Evening" },
 ];
 
 const THEME_COLORS: Record<PaletteId, string> = {
-  clear: "#2f5bd3",
-  warm: "#0e7c6b",
-  dusk: "#5a46c8",
+  night: "#0e0f1c",
+  clear: "#d5e7ff",
+  warm: "#ffd7ae",
+  dusk: "#cdcaf5",
 };
 
-export function paletteForHour(hour: number): PaletteId {
-  if (hour >= 5 && hour < 11) return "warm";
-  if (hour >= 11 && hour < 17) return "clear";
-  return "dusk";
-}
+const TONES: Record<PaletteId, Tone> = { night: "dark", clear: "light", warm: "light", dusk: "light" };
 
 export function readPaletteChoice(): PaletteChoice {
   try {
     const raw = localStorage.getItem(PALETTE_STORAGE_KEY);
-    if (raw === "clear" || raw === "warm" || raw === "dusk" || raw === "auto") return raw;
+    if (raw === "night" || raw === "clear" || raw === "warm" || raw === "dusk" || raw === "auto") return raw;
   } catch {
     /* private mode */
   }
   return "auto";
 }
 
-export function resolvePalette(choice: PaletteChoice, now = new Date()): PaletteId {
-  if (choice === "auto") return paletteForHour(now.getHours());
-  return choice;
+export function readSkyStyle(): SkyStyle {
+  try {
+    const raw = localStorage.getItem(SKY_STYLE_STORAGE_KEY);
+    if (raw === "dark" || raw === "light" || raw === "daynight" || raw === "system") return raw;
+  } catch {
+    /* private mode */
+  }
+  return "dark";
 }
 
-export function applyPalette(choice: PaletteChoice, now = new Date()): PaletteId {
-  const resolved = resolvePalette(choice, now);
-  document.documentElement.dataset.theme = resolved;
+export function saveSkyStyle(style: SkyStyle): void {
+  try {
+    localStorage.setItem(SKY_STYLE_STORAGE_KEY, style);
+  } catch {
+    /* ignore */
+  }
+  applyPalette(readPaletteChoice());
+}
+
+/** Paints the background. Auto is the moving sky; the rest stay put. */
+export function applyPalette(choice: PaletteChoice, now = new Date()): Tone {
+  const root = document.documentElement;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", THEME_COLORS[resolved]);
-  return resolved;
+  if (choice === "auto") {
+    const sky = skyAt(readSkyStyle(), now);
+    root.dataset.theme = "sky";
+    root.dataset.tone = sky.tone;
+    root.style.setProperty("--sky-top", sky.top);
+    root.style.setProperty("--sky-bottom", sky.bottom);
+    root.style.setProperty("--sky-accent", sky.accent);
+    meta?.setAttribute("content", sky.top);
+    return sky.tone;
+  }
+  root.dataset.theme = choice;
+  root.dataset.tone = TONES[choice];
+  for (const key of ["--sky-top", "--sky-bottom", "--sky-accent"]) root.style.removeProperty(key);
+  meta?.setAttribute("content", THEME_COLORS[choice]);
+  return TONES[choice];
 }
 
-export function savePaletteChoice(choice: PaletteChoice): PaletteId {
+export function savePaletteChoice(choice: PaletteChoice): Tone {
   try {
     localStorage.setItem(PALETTE_STORAGE_KEY, choice);
   } catch {
     /* ignore */
   }
   return applyPalette(choice);
+}
+
+let ticking = false;
+
+/** Keeps the moving sky moving. A small step every two minutes. */
+export function startSky(): void {
+  if (ticking) return;
+  ticking = true;
+  const tick = () => {
+    if (readPaletteChoice() === "auto") applyPalette("auto");
+  };
+  window.setInterval(tick, 120_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") tick();
+  });
+  try {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tick);
+  } catch {
+    /* old Safari */
+  }
 }

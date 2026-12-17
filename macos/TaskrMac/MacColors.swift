@@ -9,13 +9,25 @@ struct MacColors: Equatable {
     var border: Color
     var success: Color
     var danger: Color
+    /// Top of the sky. The board draws a soft gradient from here down to bg.
+    var bgTop: Color? = nil
+    /// Dark sky: light text, dark cards.
+    var isDark = false
+    /// Text and icons drawn on an accent fill.
+    var onAccent: Color = .white
+    /// Day and time pills. Never alarm red.
+    var amber = Color(red: 0.66, green: 0.42, blue: 0.11)
+    /// Important pill.
+    var lilac = Color(red: 0.54, green: 0.32, blue: 0.69)
+    /// Quiet fill for plain pills and round header buttons.
+    var chip = Color.black.opacity(0.055)
 
     static let clear = MacColors(
         bg: Color(red: 0.953, green: 0.969, blue: 0.988),
         surface: .white,
         ink: Color(red: 0.118, green: 0.141, blue: 0.188),
         muted: Color(red: 0.365, green: 0.420, blue: 0.502),
-        accent: Color(red: 0.184, green: 0.357, blue: 0.827),
+        accent: Color(red: 0.31, green: 0.435, blue: 0.812),
         border: Color(red: 0.835, green: 0.871, blue: 0.918),
         success: Color(red: 0.32, green: 0.68, blue: 0.48),
         danger: Color(red: 0.753, green: 0.224, blue: 0.169)
@@ -25,7 +37,7 @@ struct MacColors: Equatable {
         surface: Color(red: 1, green: 0.992, blue: 0.976),
         ink: Color(red: 0.173, green: 0.149, blue: 0.122),
         muted: Color(red: 0.478, green: 0.427, blue: 0.376),
-        accent: Color(red: 0.055, green: 0.486, blue: 0.420),
+        accent: Color(red: 0.184, green: 0.541, blue: 0.471),
         border: Color(red: 0.918, green: 0.875, blue: 0.824),
         success: Color(red: 0.32, green: 0.68, blue: 0.48),
         danger: Color(red: 0.753, green: 0.224, blue: 0.169)
@@ -35,14 +47,56 @@ struct MacColors: Equatable {
         surface: Color(red: 1, green: 0.988, blue: 1),
         ink: Color(red: 0.149, green: 0.141, blue: 0.227),
         muted: Color(red: 0.427, green: 0.408, blue: 0.502),
-        accent: Color(red: 0.353, green: 0.275, blue: 0.784),
+        accent: Color(red: 0.42, green: 0.357, blue: 0.784),
         border: Color(red: 0.878, green: 0.859, blue: 0.918),
         success: Color(red: 0.32, green: 0.68, blue: 0.48),
         danger: Color(red: 0.753, green: 0.224, blue: 0.169)
     )
 
-    static func resolve(_ look: String, now: Date = Date()) -> MacColors {
-        switch resolvedId(look, now: now) {
+    /// Builds a whole palette from a sky: two background colors and an accent.
+    static func sky(top: (Double, Double, Double), bottom: (Double, Double, Double), accent: (Double, Double, Double), light: Bool) -> MacColors {
+        if light {
+            return MacColors(
+                bg: Color(rgb: bottom),
+                surface: mix(bottom, (1, 1, 1), towardB: 0.72),
+                ink: Color(red: 0.133, green: 0.137, blue: 0.18),
+                muted: Color(red: 0.133, green: 0.137, blue: 0.18).opacity(0.6),
+                accent: Color(rgb: accent),
+                border: mix(bottom, (0, 0, 0), towardB: 0.08),
+                success: Color(red: 0.247, green: 0.604, blue: 0.42),
+                danger: Color(red: 0.706, green: 0.314, blue: 0.361),
+                bgTop: Color(rgb: top)
+            )
+        }
+        return MacColors(
+            bg: Color(rgb: bottom),
+            surface: mix(bottom, (1, 1, 1), towardB: 0.06),
+            ink: Color(red: 0.945, green: 0.949, blue: 0.973),
+            muted: Color(red: 0.886, green: 0.898, blue: 0.973).opacity(0.6),
+            accent: Color(rgb: accent),
+            border: mix(bottom, (1, 1, 1), towardB: 0.1),
+            success: Color(red: 0.549, green: 0.851, blue: 0.671),
+            danger: Color(red: 0.941, green: 0.639, blue: 0.682),
+            bgTop: Color(rgb: top),
+            isDark: true,
+            onAccent: Color(red: 0.082, green: 0.086, blue: 0.165),
+            amber: Color(red: 0.89, green: 0.749, blue: 0.549),
+            lilac: Color(red: 0.812, green: 0.682, blue: 0.902),
+            chip: Color.white.opacity(0.08)
+        )
+    }
+
+    /// A fixed soft indigo night.
+    static let night = MacColors.sky(top: Sky.rgb("#0e0f1c"), bottom: Sky.rgb("#17172b"), accent: Sky.rgb("#a8b6e2"), light: false)
+
+    /// auto, auto-light, auto-daynight and auto-system are the moving sky. The rest stay put.
+    static func resolve(_ look: String, systemDark: Bool = true, now: Date = Date()) -> MacColors {
+        if let style = LookCode.skyStyle(look) {
+            let sky = Sky.at(style, systemDark: systemDark, now: now)
+            return .sky(top: sky.top, bottom: sky.bottom, accent: sky.accent, light: sky.light)
+        }
+        switch look {
+        case "night": return .night
         case "warm": return .warm
         case "dusk": return .dusk
         default: return .clear
@@ -53,7 +107,13 @@ struct MacColors: Equatable {
     func tinted(with hex: String) -> MacColors {
         guard let rgb = Self.components(hex) else { return self }
         var copy = self
+        if isDark {
+            // On a dark sky only the accent takes the bucket color, lifted so it reads.
+            copy.accent = Self.mix(rgb, (1, 1, 1), towardB: 0.3)
+            return copy
+        }
         copy.accent = Self.readable(rgb)
+        copy.bgTop = nil
         copy.bg = Self.mix(rgb, (0.97, 0.97, 0.98), towardB: 0.88)
         return copy
     }
@@ -74,7 +134,7 @@ struct MacColors: Equatable {
         )
     }
 
-    private static func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double), towardB: Double) -> Color {
+    static func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double), towardB: Double) -> Color {
         Color(
             red: a.0 + (b.0 - a.0) * towardB,
             green: a.1 + (b.1 - a.1) * towardB,
@@ -82,19 +142,12 @@ struct MacColors: Equatable {
         )
     }
 
-    private static func readable(_ rgb: (Double, Double, Double)) -> Color {
+    static func readable(_ rgb: (Double, Double, Double)) -> Color {
         let lum = 0.2126 * rgb.0 + 0.7152 * rgb.1 + 0.0722 * rgb.2
         if lum > 0.62 { return mix(rgb, (0.12, 0.12, 0.14), towardB: 0.45) }
         return Color(red: rgb.0, green: rgb.1, blue: rgb.2)
     }
 
-    private static func resolvedId(_ look: String, now: Date) -> String {
-        if look == "clear" || look == "warm" || look == "dusk" { return look }
-        let hour = Calendar.current.component(.hour, from: now)
-        if hour >= 5 && hour < 11 { return "warm" }
-        if hour >= 11 && hour < 17 { return "clear" }
-        return "dusk"
-    }
 }
 
 private struct MacColorsKey: EnvironmentKey {
@@ -124,14 +177,14 @@ struct MacAccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(palette.onAccent)
             .padding(.vertical, 6)
             .padding(.horizontal, 14)
             .background(
                 palette.accent.opacity(configuration.isPressed ? 0.8 : 1),
-                in: RoundedRectangle(cornerRadius: 8)
+                in: Capsule()
             )
             .opacity(isEnabled ? 1 : 0.5)
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Capsule())
     }
 }

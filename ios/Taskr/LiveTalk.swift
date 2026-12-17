@@ -628,7 +628,7 @@ struct LiveTalkSheet: View {
                         .font(.body.weight(.semibold))
                         .frame(width: 36, height: 36)
                         .background(palette.accent)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onAccent)
                         .clipShape(Circle())
                 }
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -655,7 +655,7 @@ struct LiveTalkSheet: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 56)
                         .background(palette.accent, in: Capsule())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onAccent)
                 }
                 .buttonStyle(.plain)
             }
@@ -699,7 +699,7 @@ struct LiveTalkSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .foregroundStyle(role == "user" ? Color.white : palette.ink)
+            .foregroundStyle(role == "user" ? palette.onAccent : palette.ink)
             .background(role == "user" ? palette.accent : palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .overlay {
@@ -834,7 +834,7 @@ private struct CallPresence: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(minWidth: 72, minHeight: 40)
                 .padding(.horizontal, 8)
-                .foregroundStyle(on ? Color.white : palette.ink)
+                .foregroundStyle(on ? palette.onAccent : palette.ink)
                 .background(on ? palette.accent : palette.surface, in: Capsule())
                 .overlay(Capsule().stroke(on ? palette.accent : palette.border))
         }

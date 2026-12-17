@@ -25,7 +25,7 @@ struct MacAccount: View {
             MacFeedback(onClose: { feedbackOpen = false })
                 .environmentObject(model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(palette.bg)
+                .background { MacSky(palette: palette) }
         } else {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -47,14 +47,26 @@ struct MacAccount: View {
                     Text(model.user?.isGuest == true ? "Guest" : (model.user?.displayName ?? ""))
                         .foregroundStyle(palette.muted)
                     section("Look") {
-                        Picker("Colors", selection: $model.look) {
+                        Picker("Colors", selection: lookBase) {
                             Text("Auto").tag("auto")
+                            Text("Night").tag("night")
                             Text("Clear").tag("clear")
                             Text("Warm").tag("warm")
                             Text("Dusk").tag("dusk")
                         }
                         .pickerStyle(.segmented)
                         .onChange(of: model.look) { _, _ in model.noteLookChange() }
+                        if LookCode.skyStyle(model.look) != nil {
+                            Picker("Sky", selection: skyStyle) {
+                                ForEach(SkyStyle.allCases) { style in
+                                    Text(style.label).tag(style)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            Text("Auto is a sky that moves a little every few minutes, all day and all night.")
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
+                        }
                         Picker("Home", selection: $model.home) {
                             Text("Today").tag("today")
                             Text("Everything").tag("all")
@@ -189,7 +201,7 @@ struct MacAccount: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(palette.bg)
+        .background { MacSky(palette: palette) }
         .task { await load() }
         .alert("Delete this bucket?", isPresented: Binding(
             get: { deleteTarget != nil },
@@ -273,6 +285,24 @@ struct MacAccount: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Auto stands for every moving-sky code; the rest are themselves.
+    private var lookBase: Binding<String> {
+        Binding(
+            get: { LookCode.skyStyle(model.look) != nil ? "auto" : model.look },
+            set: { next in
+                guard next != (LookCode.skyStyle(model.look) != nil ? "auto" : model.look) else { return }
+                model.look = next
+            }
+        )
+    }
+
+    private var skyStyle: Binding<SkyStyle> {
+        Binding(
+            get: { LookCode.skyStyle(model.look) ?? .dark },
+            set: { model.look = LookCode.code(for: $0) }
+        )
     }
 
     private func colorBinding(_ bucket: MacBucket) -> Binding<Color> {

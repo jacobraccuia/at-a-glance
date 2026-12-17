@@ -13,6 +13,16 @@ final class AppModel: ObservableObject {
             boardTouched(paletteChoice != oldValue)
         }
     }
+    /// How the Auto sky moves. Saved on the account inside the look code.
+    @Published var skyStyle: SkyStyle {
+        didSet {
+            UserDefaults.standard.set(skyStyle.rawValue, forKey: "taskr.skyStyle")
+            boardTouched(skyStyle != oldValue && paletteChoice == .auto)
+        }
+    }
+    /// Moves the Auto sky along. Bumped every two minutes and on wake.
+    @Published var skyClock = Date()
+    private var skyTimer: Timer?
     @Published var talkOpen = false {
         didSet {
             if oldValue && !talkOpen { boardRevision += 1 }
@@ -71,7 +81,27 @@ final class AppModel: ObservableObject {
     private var applyingBoard = false
     private var boardPush: Task<Void, Never>?
 
-    var palette: Palette { Palette.resolve(paletteChoice) }
+    var palette: Palette {
+        Palette.resolve(paletteChoice, style: skyStyle, systemDark: Self.systemDark, now: skyClock)
+    }
+
+    /// The device's own light or dark setting, even while the app forces one.
+    static var systemDark: Bool {
+        UIScreen.main.traitCollection.userInterfaceStyle == .dark
+    }
+
+    /// The look as saved on the account: auto, auto-light, auto-daynight, auto-system, night, clear, warm, dusk.
+    var lookCode: String {
+        paletteChoice == .auto ? LookCode.code(for: skyStyle) : paletteChoice.rawValue
+    }
+
+    func startSky() {
+        skyClock = Date()
+        guard skyTimer == nil else { return }
+        skyTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.skyClock = Date() }
+        }
+    }
     var screenPalette: Palette {
         guard let hex = bucketTintHex, !bucketSpot.isEmpty else { return palette }
         return palette.tinted(with: hex)
@@ -79,7 +109,13 @@ final class AppModel: ObservableObject {
 
     init() {
         let raw = UserDefaults.standard.string(forKey: "taskr.palette") ?? "auto"
-        paletteChoice = PaletteChoice(rawValue: raw) ?? .auto
+        if let style = LookCode.skyStyle(raw) {
+            paletteChoice = .auto
+            skyStyle = style
+        } else {
+            paletteChoice = PaletteChoice(rawValue: raw) ?? .auto
+            skyStyle = SkyStyle(rawValue: UserDefaults.standard.string(forKey: "taskr.skyStyle") ?? "") ?? .dark
+        }
         hideWork = UserDefaults.standard.bool(forKey: "taskr.hideWork")
         hideFinished = UserDefaults.standard.bool(forKey: "taskr.hideFinished")
         let storedMinutes = UserDefaults.standard.object(forKey: "taskr.winMinutes") as? Int
@@ -162,8 +198,13 @@ final class AppModel: ObservableObject {
 
     private func applyBoard(_ account: UserAccount) {
         applyingBoard = true
-        if let look = account.look, let choice = PaletteChoice(rawValue: look) {
-            paletteChoice = choice
+        if let look = account.look {
+            if let style = LookCode.skyStyle(look) {
+                paletteChoice = .auto
+                skyStyle = style
+            } else if let choice = PaletteChoice(rawValue: look) {
+                paletteChoice = choice
+            }
         }
         if account.home == "today" {
             homeView = .today
@@ -203,7 +244,7 @@ final class AppModel: ObservableObject {
         }
         let minutes = winMinutes == 15 || winMinutes == 45 ? winMinutes : 30
         let body = Body(
-            look: paletteChoice.rawValue,
+            look: lookCode,
             home: homeView == .today ? "today" : "all",
             hideWork: hideWork,
             hideFinished: hideFinished,

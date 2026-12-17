@@ -18,6 +18,11 @@ Past when it is empty, and hides completed tasks unless the filter is
 Completed. Today follows the timezone the phone or Mac is in. A passed
 time on that same day shows an Overdue pill beside the date. **Hide work**
 drops the Work bucket until you turn it back on.
+**Look** (Account): Auto is a sky that moves a little every few minutes,
+all day and all night, in the Reso style. Its Sky setting is Always dark
+(default), Always light, Day and night, or Match device. Night, Clear,
+Warm and Dusk stay put. The sky stops live in `web/src/theme/sky.ts`,
+`ios/Taskr/Sky.swift` and `macos/TaskrMac/Sky.swift`; change all three.
 The last signed-in account and the last Today and Everything lists stay
 on the device. A save older than 5 minutes says Out of date.
 Tasks added with no connection stay on the list, are saved on the device,

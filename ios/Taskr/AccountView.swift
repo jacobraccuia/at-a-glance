@@ -19,6 +19,13 @@ struct AccountView: View {
                             Text(choice.label).tag(choice)
                         }
                     }
+                    if model.paletteChoice == .auto {
+                        Picker("Sky", selection: $model.skyStyle) {
+                            ForEach(SkyStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                    }
                     Picker("Home", selection: $model.homeView) {
                         Text("Today").tag(BoardView.today)
                         Text("Everything").tag(BoardView.all)

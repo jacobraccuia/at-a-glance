@@ -73,7 +73,7 @@ struct TaskRowView: View {
         rowBody
             .offset(x: dragX)
             .background { swipeBackdrop }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .contextMenu {
                 if task.status != .completed, !task.id.hasPrefix("local-"), !model.picking {
                     if place == .waiting {
@@ -166,8 +166,8 @@ struct TaskRowView: View {
                     Task { await toggle() }
                 } label: {
                     Image(systemName: isDone || poof ? "checkmark.circle.fill" : "circle")
-                        .font(.title2)
-                        .foregroundStyle(isDone || poof ? palette.success : palette.muted)
+                        .font(.title2.weight(.light))
+                        .foregroundStyle(isDone || poof ? palette.success : palette.muted.opacity(0.7))
                         .frame(width: 32, height: 32)
                         .scaleEffect(poof ? 1.15 : 1)
                 }
@@ -196,9 +196,10 @@ struct TaskRowView: View {
                 )
             )
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
         .background { DoneWash(on: poof) }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(alignment: .leading) {
             if isOverdue {
                 Capsule()
@@ -208,7 +209,7 @@ struct TaskRowView: View {
                     .padding(.leading, 3)
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(poof ? palette.success.opacity(0.28) : palette.border))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(poof ? palette.success.opacity(0.28) : palette.border))
         .offset(y: poof ? -8 : 0)
         .animation(.easeOut(duration: 0.55), value: poof)
         .overlay { if poof { SparkleBurst(moving: !fading).allowsHitTesting(false) } }
@@ -254,10 +255,10 @@ struct TaskRowView: View {
     /// Pills wrap onto a second line instead of running off the side of the screen.
     private var meta: some View {
         PillWrap(spacing: 6, lineSpacing: 4) {
-            if task.importance == .high { pill("Important") }
+            if task.importance == .high { pill("Important", tint: palette.lilac) }
                 if let effort = task.effort { pill("\(effort.label) effort") }
                 if isOverdue { latePill("Overdue") }
-                if let label = whenLabel { pill(label) }
+                if let label = whenLabel { pill(label, tint: palette.amber) }
                 if let rule = task.recurrenceRule {
                     pill(RepeatPhrase.line(rule))
                 }
@@ -287,11 +288,14 @@ struct TaskRowView: View {
             .clipShape(Capsule())
     }
 
-    private func pill(_ text: String) -> some View {
+    /// Filled, no outline. Plain pills are quiet; tinted ones take their color.
+    private func pill(_ text: String, tint: Color? = nil) -> some View {
         Text(text)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(palette.accentSoft)
+            .fontWeight(.medium)
+            .foregroundStyle(tint ?? palette.muted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.map { $0.opacity(0.14) } ?? palette.chip)
             .clipShape(Capsule())
     }
 
@@ -307,12 +311,13 @@ struct TaskRowView: View {
 
     private func bucketPill(_ bucket: Bucket) -> some View {
         let rgb = bucket.color.flatMap(BucketColor.components)
-        let fill = rgb.map { BucketColor.mix($0, (1, 1, 1), towardB: 0.72) } ?? palette.accentSoft
-        let ink = rgb.map { BucketColor.readable($0) } ?? palette.ink
+        let fill = rgb.map { palette.isDark ? Color(rgb: $0).opacity(0.18) : BucketColor.mix($0, (1, 1, 1), towardB: 0.72) } ?? palette.chip
+        let ink = rgb.map { palette.isDark ? BucketColor.mix($0, (1, 1, 1), towardB: 0.35) : BucketColor.readable($0) } ?? palette.ink
         return Text(bucket.name)
+            .fontWeight(.medium)
             .foregroundStyle(ink)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(fill)
             .clipShape(Capsule())
     }
@@ -547,9 +552,10 @@ struct OccurrenceRowView: View {
             }
             Spacer()
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
         .background { DoneWash(on: poof) }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(alignment: .leading) {
             if isOverdue {
                 Capsule()
@@ -559,7 +565,7 @@ struct OccurrenceRowView: View {
                     .padding(.leading, 3)
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(poof ? palette.success.opacity(0.28) : palette.border))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(poof ? palette.success.opacity(0.28) : palette.border))
         .overlay { if poof { SparkleBurst(moving: !fading).allowsHitTesting(false) } }
         .modifier(CollapseIfFading(fading: fading))
     }

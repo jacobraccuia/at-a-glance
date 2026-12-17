@@ -137,7 +137,7 @@ struct FillButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .background(palette.accent.opacity(configuration.isPressed ? 0.8 : 1))
-            .foregroundStyle(.white)
+            .foregroundStyle(palette.onAccent)
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
