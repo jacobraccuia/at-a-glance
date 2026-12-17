@@ -88,7 +88,7 @@ export function decidePublication(
       title: draft.title,
       nextStep: draft.nextStep ?? null,
       contact: draft.contact ?? null,
-      description: null,
+      description: draft.description ?? null,
       outcome: "keep_restricted",
       reason: "Not a confirmed personal action",
     };
@@ -99,7 +99,7 @@ export function decidePublication(
       title: draft.title,
       nextStep: draft.nextStep ?? null,
       contact: draft.contact ?? null,
-      description: null,
+      description: draft.description ?? null,
       outcome: "review",
       reason: "Candidate may include restricted context",
     };
@@ -110,7 +110,7 @@ export function decidePublication(
       title: draft.title,
       nextStep: draft.nextStep ?? null,
       contact: draft.contact ?? null,
-      description: null,
+      description: draft.description ?? null,
       outcome: "review",
       reason: "Ownership is not confirmed",
     };
@@ -122,7 +122,7 @@ export function decidePublication(
       title: draft.title,
       nextStep: draft.nextStep ?? null,
       contact: draft.contact ?? null,
-      description: null,
+      description: draft.description ?? null,
       outcome: "review",
       reason: "Useful title cannot be published without restricted detail",
     };
@@ -133,7 +133,7 @@ export function decidePublication(
       title: publishedTitle,
       nextStep: draft.nextStep ?? null,
       contact: draft.contact ?? null,
-      description: null,
+      description: draft.description ?? null,
       outcome: "review",
       reason: "Connection requires review before publication",
     };
@@ -143,7 +143,7 @@ export function decidePublication(
     title: publishedTitle,
     nextStep: draft.nextStep ?? null,
     contact: draft.contact ?? null,
-    description: null,
+    description: draft.description ?? null,
     outcome: "publish",
     reason: "Automatic publication allowed",
   };

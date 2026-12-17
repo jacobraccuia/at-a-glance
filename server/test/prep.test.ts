@@ -119,8 +119,15 @@ describe("prep routes", () => {
     expect(started.body.short.status).toBe("running");
     expect(started.body.short.context).toBe("Brooklyn");
 
+    // The route starts a real run in the background. With no model key it fails on its own;
+    // wait for that so it cannot race the fake run below.
+    let row = await prisma.taskPrep.findUniqueOrThrow({ where: { taskId_mode: { taskId, mode: "short" } } });
+    for (let i = 0; i < 100 && row.status === "running"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      row = await prisma.taskPrep.findUniqueOrThrow({ where: { id: row.id } });
+    }
+
     // Run the research step directly with a fake model so the test makes no network calls.
-    const row = await prisma.taskPrep.findUniqueOrThrow({ where: { taskId_mode: { taskId, mode: "short" } } });
     await prisma.taskPrep.update({ where: { id: row.id }, data: { status: "running", error: null } });
     await completePrep(row.id, async () => ({ ok: true, result: parsePrepOutput(JSON.stringify(sample)) as PrepResult, modelId: "fake" }));
 

@@ -46,7 +46,7 @@ export async function publishCandidateToTask(input: {
           publishedTitle: input.preview.title,
           publishedNextStep: input.preview.nextStep,
           publishedContact: input.preview.contact,
-          publishedDescription: null,
+          publishedDescription: input.preview.description,
           version: { increment: 1 },
         },
       });
@@ -55,10 +55,21 @@ export async function publishCandidateToTask(input: {
   }
 
   const placement = await placementFor(input.userId, await defaultsForSource(input.sourceId));
-  const notes = [input.preview.nextStep ? `Next: ${input.preview.nextStep}` : null, input.preview.contact ? `Contact: ${input.preview.contact}` : null]
-    .filter(Boolean)
-    .join("\n")
-    .slice(0, 5000) || null;
+  const [source, prefs] = await Promise.all([
+    prisma.sourceRecord.findUnique({
+      where: { id: input.sourceId },
+      select: { eligibleTitle: true, startedAt: true },
+    }),
+    prisma.userPreferences.findUnique({ where: { userId: input.userId }, select: { timezone: true } }),
+  ]);
+  const notes = composeTaskNotes({
+    summary: input.preview.description,
+    nextStep: input.preview.nextStep,
+    contact: input.preview.contact,
+    meetingTitle: source?.eligibleTitle ?? null,
+    meetingStartedAt: source?.startedAt ?? null,
+    timezone: prefs?.timezone ?? "UTC",
+  });
 
   const task = await prisma.$transaction(async (tx) => {
     const created = await tx.task.create({
@@ -96,7 +107,7 @@ export async function publishCandidateToTask(input: {
         publishedTitle: input.preview.title,
         publishedNextStep: input.preview.nextStep,
         publishedContact: input.preview.contact,
-        publishedDescription: null,
+        publishedDescription: input.preview.description,
         version: { increment: 1 },
       },
     });
@@ -114,6 +125,48 @@ export async function publishCandidateToTask(input: {
   });
 
   return { ok: true as const, taskId: task.id, created: true };
+}
+
+/**
+ * The task's notes: a recap of the conversation first, then the next steps,
+ * who it involves, and which meeting it came from.
+ */
+export function composeTaskNotes(input: {
+  summary?: string | null;
+  nextStep?: string | null;
+  contact?: string | null;
+  meetingTitle?: string | null;
+  meetingStartedAt?: Date | null;
+  timezone?: string;
+}): string | null {
+  const sections: string[] = [];
+  const summary = input.summary?.trim();
+  if (summary) sections.push(summary);
+
+  const lines: string[] = [];
+  const nextStep = input.nextStep?.trim();
+  if (nextStep) lines.push(nextStep.includes("\n") ? `Next steps:\n${nextStep}` : `Next: ${nextStep}`);
+  const contact = input.contact?.trim();
+  if (contact) lines.push(`With: ${contact}`);
+  const from = meetingLabel(input.meetingTitle, input.meetingStartedAt, input.timezone ?? "UTC");
+  if (from) lines.push(`From: ${from}`);
+  if (lines.length) sections.push(lines.join("\n"));
+
+  return sections.join("\n\n").slice(0, 5000) || null;
+}
+
+function meetingLabel(title: string | null | undefined, startedAt: Date | null | undefined, timezone: string): string | null {
+  const name = title?.trim() || null;
+  let day: string | null = null;
+  if (startedAt && !Number.isNaN(startedAt.getTime())) {
+    try {
+      day = startedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: timezone });
+    } catch {
+      day = startedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    }
+  }
+  if (name && day) return `${name} (${day})`;
+  return name ?? (day ? `Meeting on ${day}` : null);
 }
 
 export async function createNotice(input: {

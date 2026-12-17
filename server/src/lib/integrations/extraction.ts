@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createResponse } from "../assistant/live/openaiHttp.js";
 
-export const EXTRACTION_SCHEMA_VERSION = "candidate-v2";
+export const EXTRACTION_SCHEMA_VERSION = "candidate-v3";
 
 /** Trim a list from the model instead of failing the whole meeting when it runs long. */
 function clipList(max: number) {
@@ -30,6 +30,12 @@ const candidateSchema = z.object({
   containsRestrictedHint: z.boolean().optional(),
   /** Smaller steps or related mentions folded into this one task. */
   details: z.array(z.string()).transform(clipList(8)).optional(),
+  /** A short recap of the part of the conversation this task came from. Lands in the task's notes. */
+  summary: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((text) => text?.trim().slice(0, 1500) || null),
 });
 
 const extractionSchema = z.object({
@@ -75,6 +81,8 @@ export async function extractCandidates(input: {
               "Write each note as one short plain sentence that makes sense on its own a week later. Combine related points into one note. Skip small talk and logistics of the meeting itself.",
               "When unsure whether something is a task or a note, make it a note. A note is never lost, it just does not ask for action.",
               "Most meetings produce zero to five tasks. More than eight usually means related items were not merged or notes were returned as tasks.",
+              "For each task, write summary: two to four plain sentences recapping the part of the conversation the task came from, so the person can pick it up a week later without the recording.",
+              "The summary says what was being discussed, who said or asked for what (by name when the source names them), and why it matters, including any deadline, dependency, or reason given. Call the listed identity you. Do not restate the title or list the details again.",
               "Write the task title as a short command that starts with a verb, under 10 words. Never put the listed identity's own name in the title or notes.",
               "Keep useful person and organization names when they appear in the source.",
               "Set containsRestrictedHint true when the useful title would expose confidential deal, pricing, or strategy detail.",
@@ -112,7 +120,7 @@ export async function extractCandidates(input: {
               items: {
                 type: "object",
                 additionalProperties: false,
-                required: ["title", "nextStep", "contact", "group", "ownerName", "personalOwner", "ownershipConfidence", "ownershipNote", "priority", "priorityBasis", "dueText", "deadlineType", "evidenceQuote", "speakerLabel", "containsRestrictedHint", "details"],
+                required: ["title", "nextStep", "contact", "group", "ownerName", "personalOwner", "ownershipConfidence", "ownershipNote", "priority", "priorityBasis", "dueText", "deadlineType", "evidenceQuote", "speakerLabel", "containsRestrictedHint", "details", "summary"],
                 properties: {
                   title: { type: "string" },
                   nextStep: { type: ["string", "null"] },
@@ -130,6 +138,7 @@ export async function extractCandidates(input: {
                   speakerLabel: { type: ["string", "null"] },
                   containsRestrictedHint: { type: "boolean" },
                   details: { type: "array", items: { type: "string" } },
+                  summary: { type: ["string", "null"] },
                 },
               },
             },
