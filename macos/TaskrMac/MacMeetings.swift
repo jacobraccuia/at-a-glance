@@ -540,8 +540,10 @@ struct MacPendingSheet: View {
     @Environment(\.dismiss) private var dismiss
     var onChange: () async -> Void
     @State private var meetings: [MacPendingMeeting] = []
-    /// Meetings whose notes are showing.
-    @State private var openNotes: Set<String> = []
+    /// Notes show under every meeting unless turned off here; remembered between opens.
+    @AppStorage("pendingNotesOpen") private var notesOpen = true
+    /// Meetings flipped away from notesOpen one at a time.
+    @State private var flippedNotes: Set<String> = []
     @State private var loaded = false
     @State private var error: String?
 
@@ -550,6 +552,13 @@ struct MacPendingSheet: View {
             HStack {
                 Text("Pending").font(.body.weight(.semibold))
                 Spacer()
+                Button(notesOpen ? "Collapse all notes" : "Expand all notes") {
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        notesOpen.toggle()
+                        flippedNotes = []
+                    }
+                }
+                .buttonStyle(.link)
                 Button("Done") { dismiss() }
             }
             if let error {
@@ -596,7 +605,7 @@ struct MacPendingSheet: View {
                 }
                 Spacer()
                 if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
-                    Button("Done scanning") { Task { await finish(sourceId) } }
+                    Button("Hide meeting") { Task { await finish(sourceId) } }
                         .buttonStyle(.link)
                         .font(.caption)
                 }
@@ -644,13 +653,13 @@ struct MacPendingSheet: View {
                     // The whole row opens the notes, not just the small arrow.
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) {
-                            if openNotes.contains(sourceId) { openNotes.remove(sourceId) } else { openNotes.insert(sourceId) }
+                            if flippedNotes.contains(sourceId) { flippedNotes.remove(sourceId) } else { flippedNotes.insert(sourceId) }
                         }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "chevron.right")
                                 .font(.caption)
-                                .rotationEffect(.degrees(openNotes.contains(sourceId) ? 90 : 0))
+                                .rotationEffect(.degrees(showsNotes(sourceId) ? 90 : 0))
                             Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
                                 .font(.callout)
                             Spacer()
@@ -661,7 +670,7 @@ struct MacPendingSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if openNotes.contains(sourceId) {
+                    if showsNotes(sourceId) {
                         ForEach(meeting.notes, id: \.self) { line in
                             MacMeetingLineRow(text: line, add: {
                                 Task { await addLine(sourceId, kind: "note", line) }
@@ -672,6 +681,10 @@ struct MacPendingSheet: View {
                 }
             }
         }
+    }
+
+    private func showsNotes(_ sourceId: String) -> Bool {
+        notesOpen != flippedNotes.contains(sourceId)
     }
 
     private func load() async {

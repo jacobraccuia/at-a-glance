@@ -582,6 +582,10 @@ struct PendingFollowUpsSheet: View {
     @Environment(\.dismiss) private var dismiss
     var onChange: () async -> Void
     @State private var meetings: [PendingMeeting] = []
+    /// Notes show under every meeting unless turned off here; remembered between opens.
+    @AppStorage("pendingNotesOpen") private var notesOpen = true
+    /// Meetings flipped away from notesOpen one at a time.
+    @State private var flippedNotes: Set<String> = []
     @State private var loaded = false
     @State private var error: String?
 
@@ -614,6 +618,14 @@ struct PendingFollowUpsSheet: View {
             .navigationTitle("Pending")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(notesOpen ? "Collapse notes" : "Expand notes") {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            notesOpen.toggle()
+                            flippedNotes = []
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
@@ -643,7 +655,7 @@ struct PendingFollowUpsSheet: View {
                 }
                 Spacer()
                 if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
-                    Button("Done scanning") { Task { await finish(sourceId) } }
+                    Button("Hide meeting") { Task { await finish(sourceId) } }
                         .font(.caption.weight(.medium))
                         .foregroundStyle(palette.muted)
                 }
@@ -695,23 +707,42 @@ struct PendingFollowUpsSheet: View {
             }
 
             if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // The whole row opens or closes the notes.
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            if flippedNotes.contains(sourceId) { flippedNotes.remove(sourceId) } else { flippedNotes.insert(sourceId) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .rotationEffect(.degrees(showsNotes(sourceId) ? 90 : 0))
+                            Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
+                                .font(.subheadline)
+                            Spacer()
+                        }
+                        .foregroundStyle(palette.muted)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if showsNotes(sourceId) {
                         ForEach(meeting.notes, id: \.self) { line in
                             MeetingLineRow(text: line, add: {
                                 Task { await addLine(sourceId, kind: "note", line) }
                             }, dismiss: nil)
                         }
+                        .padding(.leading, 18)
                     }
-                    .padding(.top, 6)
-                } label: {
-                    Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.muted)
                 }
-                .tint(palette.muted)
             }
         }
+    }
+
+    private func showsNotes(_ sourceId: String) -> Bool {
+        notesOpen != flippedNotes.contains(sourceId)
     }
 
     private func load() async {
