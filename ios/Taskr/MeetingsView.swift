@@ -137,6 +137,37 @@ struct PendingMeeting: Identifiable {
 
     var isEmpty: Bool { candidates.isEmpty && maybes.isEmpty && notes.isEmpty }
 
+    var date: Date? { startedAt.flatMap(ISO8601.date) }
+
+    /// "2:30 PM", or nil when the meeting has no start time.
+    var timeLabel: String? { date?.formatted(date: .omitted, time: .shortened) }
+
+    /// Meetings under one day header each: Today, Yesterday, or "Wed, Dec 17". Keeps the order given.
+    static func byDay(_ meetings: [PendingMeeting]) -> [(id: String, label: String, meetings: [PendingMeeting])] {
+        var days: [(id: String, label: String, meetings: [PendingMeeting])] = []
+        let calendar = Calendar.current
+        for meeting in meetings {
+            let id: String
+            let label: String
+            if let date = meeting.date {
+                let day = calendar.startOfDay(for: date)
+                id = ISO8601DateFormatter().string(from: day)
+                if calendar.isDateInToday(day) { label = "Today" }
+                else if calendar.isDateInYesterday(day) { label = "Yesterday" }
+                else { label = day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+            } else {
+                id = "undated"
+                label = "Earlier"
+            }
+            if let i = days.firstIndex(where: { $0.id == id }) {
+                days[i].meetings.append(meeting)
+            } else {
+                days.append((id: id, label: label, meetings: [meeting]))
+            }
+        }
+        return days
+    }
+
     /// Puts each follow-up under its meeting, newest meeting first.
     static func group(candidates: [ReviewCandidate], reviews: [MeetingReview]) -> [PendingMeeting] {
         var order: [String] = []
@@ -565,8 +596,15 @@ struct PendingFollowUpsSheet: View {
                         Text("Nothing waiting.")
                             .foregroundStyle(palette.muted)
                     }
-                    ForEach(meetings) { meeting in
-                        meetingSection(meeting)
+                    ForEach(PendingMeeting.byDay(meetings), id: \.id) { day in
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(day.label)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(palette.muted)
+                            ForEach(day.meetings) { meeting in
+                                meetingSection(meeting)
+                            }
+                        }
                     }
                 }
                 .padding(16)
@@ -588,21 +626,25 @@ struct PendingFollowUpsSheet: View {
 
     @ViewBuilder private func meetingSection(_ meeting: PendingMeeting) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(palette.ink)
-                    if let source = PendingSource.label(meeting.provider) {
-                        Text(pendingWhen(source, meeting.startedAt))
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
-                    }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let time = meeting.timeLabel {
+                    Text(time)
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.muted)
+                }
+                Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                if let source = PendingSource.label(meeting.provider), source != "Krisp" {
+                    Text(source)
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
                 }
                 Spacer()
                 if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
                     Button("Done scanning") { Task { await finish(sourceId) } }
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(palette.muted)
                 }
             }
@@ -610,7 +652,7 @@ struct PendingFollowUpsSheet: View {
             ForEach(meeting.candidates) { candidate in
                 VStack(alignment: .leading, spacing: 8) {
                     Text(candidate.publishedPreview.title)
-                        .font(.headline)
+                        .font(.body.weight(.medium))
                     FollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
                     if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                         Text(next)

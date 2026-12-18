@@ -136,6 +136,37 @@ struct MacPendingMeeting: Identifiable {
 
     var isEmpty: Bool { candidates.isEmpty && maybes.isEmpty && notes.isEmpty }
 
+    var date: Date? { startedAt.flatMap(ISO.date) }
+
+    /// "2:30 PM", or nil when the meeting has no start time.
+    var timeLabel: String? { date?.formatted(date: .omitted, time: .shortened) }
+
+    /// Meetings under one day header each: Today, Yesterday, or "Wed, Dec 17". Keeps the order given.
+    static func byDay(_ meetings: [MacPendingMeeting]) -> [(id: String, label: String, meetings: [MacPendingMeeting])] {
+        var days: [(id: String, label: String, meetings: [MacPendingMeeting])] = []
+        let calendar = Calendar.current
+        for meeting in meetings {
+            let id: String
+            let label: String
+            if let date = meeting.date {
+                let day = calendar.startOfDay(for: date)
+                id = ISO8601DateFormatter().string(from: day)
+                if calendar.isDateInToday(day) { label = "Today" }
+                else if calendar.isDateInYesterday(day) { label = "Yesterday" }
+                else { label = day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+            } else {
+                id = "undated"
+                label = "Earlier"
+            }
+            if let i = days.firstIndex(where: { $0.id == id }) {
+                days[i].meetings.append(meeting)
+            } else {
+                days.append((id: id, label: label, meetings: [meeting]))
+            }
+        }
+        return days
+    }
+
     /// Puts each follow-up under its meeting, newest meeting first.
     static func group(candidates: [MacReviewCandidate], reviews: [MacMeetingReview]) -> [MacPendingMeeting] {
         var order: [String] = []
@@ -529,8 +560,15 @@ struct MacPendingSheet: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    ForEach(meetings) { meeting in
-                        meetingSection(meeting)
+                    ForEach(MacPendingMeeting.byDay(meetings), id: \.id) { day in
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(day.label)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(palette.muted)
+                            ForEach(day.meetings) { meeting in
+                                meetingSection(meeting)
+                            }
+                        }
                     }
                 }
             }
@@ -541,15 +579,20 @@ struct MacPendingSheet: View {
 
     @ViewBuilder private func meetingSection(_ meeting: MacPendingMeeting) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
-                        .font(.title3.weight(.medium))
-                    if let source = macSource(meeting.provider) {
-                        Text(macPendingWhen(source, meeting.startedAt))
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
-                    }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let time = meeting.timeLabel {
+                    Text(time)
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.muted)
+                }
+                Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2)
+                if let source = macSource(meeting.provider), source != "Krisp" {
+                    Text(source)
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
                 }
                 Spacer()
                 if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
@@ -561,7 +604,7 @@ struct MacPendingSheet: View {
 
             ForEach(meeting.candidates) { candidate in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(candidate.publishedPreview.title).font(.body.weight(.semibold))
+                    Text(candidate.publishedPreview.title).font(.body.weight(.medium))
                     MacFollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
                     if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                         Text(next).font(.caption).foregroundStyle(palette.muted)
