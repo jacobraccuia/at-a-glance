@@ -586,6 +586,8 @@ struct PendingFollowUpsSheet: View {
     @AppStorage("pendingNotesOpen") private var notesOpen = true
     /// Meetings flipped away from notesOpen one at a time.
     @State private var flippedNotes: Set<String> = []
+    /// Meetings being read again; they refresh on their own a little later.
+    @State private var rescanning: Set<String> = []
     @State private var loaded = false
     @State private var error: String?
 
@@ -654,11 +656,30 @@ struct PendingFollowUpsSheet: View {
                         .foregroundStyle(palette.muted)
                 }
                 Spacer()
-                if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
-                    Button("Hide meeting") { Task { await finish(sourceId) } }
-                        .font(.caption.weight(.medium))
+                if let sourceId = meeting.sourceId {
+                    if rescanning.contains(sourceId) {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button { Task { await rescan(sourceId) } } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption.weight(.medium))
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
                         .foregroundStyle(palette.muted)
+                        .accessibilityLabel("Re-scan meeting")
+                    }
+                    if !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
+                        Button("Hide meeting") { Task { await finish(sourceId) } }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.muted)
+                    }
                 }
+            }
+            if let sourceId = meeting.sourceId, rescanning.contains(sourceId) {
+                Text("Reading this meeting again. New items show here in about a minute.")
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
             }
 
             ForEach(meeting.candidates) { candidate in
@@ -800,6 +821,23 @@ struct PendingFollowUpsSheet: View {
                 body: MeetingLineBody(kind: "maybe", text: line)
             )
         })
+    }
+
+    private func rescan(_ sourceId: String) async {
+        rescanning.insert(sourceId)
+        do {
+            try await model.api.postVoid("integrations/meeting-review/\(sourceId)/rescan", body: EmptyJSON())
+            error = nil
+            // Reading a meeting takes a little while. Check back, then once more for long ones.
+            for wait in [25, 35] {
+                try? await Task.sleep(for: .seconds(wait))
+                await load()
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        rescanning.remove(sourceId)
+        await onChange()
     }
 
     private func finish(_ sourceId: String) async {

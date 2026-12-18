@@ -106,3 +106,47 @@ describe("meeting review in Pending", () => {
     expect(kept?.meetingNotes).toEqual(["Budget is final"]);
   });
 });
+
+describe("re-scan a meeting", () => {
+  it("queues the meeting again and brings it back into Pending", async () => {
+    const agent = request.agent(app);
+    const agentB = request.agent(app);
+    const email = `rescan-${stamp}@example.com`;
+    const emailOther = `rescan-b-${stamp}@example.com`;
+    try {
+      expect((await agent.post("/api/auth/register").send({ email, password: "password123", displayName: "R", timezone: "UTC" })).status).toBe(201);
+      expect((await agentB.post("/api/auth/register").send({ email: emailOther, password: "password123", displayName: "S", timezone: "UTC" })).status).toBe(201);
+      process.env.INTEGRATION_CREDENTIAL_KEY =
+        process.env.INTEGRATION_CREDENTIAL_KEY || "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+      const created = await agent.post("/api/integrations/krisp").send({});
+      const source = await prisma.sourceRecord.create({
+        data: {
+          connectionId: created.body.id,
+          providerObjectId: `mtg_rescan_${stamp}`,
+          processingState: "processed",
+          eligibleTitle: "Old sync",
+          startedAt: new Date(),
+          meetingNotes: ["Budget is final"],
+          reviewedAt: new Date(),
+        },
+      });
+
+      expect((await agentB.post(`/api/integrations/meeting-review/${source.id}/rescan`)).status).toBe(404);
+
+      const res = await agent.post(`/api/integrations/meeting-review/${source.id}/rescan`);
+      expect(res.status).toBe(202);
+      const job = await prisma.processingJob.findUnique({ where: { id: res.body.jobId } });
+      expect(job?.state).toBe("queued");
+      expect(job?.sourceId).toBe(source.id);
+
+      // Asking twice doesn't queue a second read.
+      const again = await agent.post(`/api/integrations/meeting-review/${source.id}/rescan`);
+      expect(again.body.jobId).toBe(res.body.jobId);
+
+      const after = await prisma.sourceRecord.findUnique({ where: { id: source.id } });
+      expect(after?.reviewedAt).toBeNull();
+    } finally {
+      await prisma.user.deleteMany({ where: { email: { in: [email, emailOther] } } });
+    }
+  });
+});
