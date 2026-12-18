@@ -334,6 +334,8 @@ async function processJob(job: Claimed) {
         eligibleTitle: meta.title ?? content.title ?? null,
         // Non-task mentions stay with the meeting instead of the review queue.
         meetingNotes: extracted.data.notes?.length ? extracted.data.notes : Prisma.DbNull,
+        // Possible tasks wait under the meeting's name in Pending until the person adds or dismisses them.
+        meetingMaybes: extracted.data.maybes?.length ? extracted.data.maybes : Prisma.DbNull,
         startedAt: content.startedAt ? new Date(content.startedAt) : null,
         sourceLink: null,
       },

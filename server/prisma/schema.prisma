@@ -568,6 +568,10 @@ model SourceRecord {
   eligibleTitle    String?
   /// Non-task mentions from the meeting: decisions, ideas, FYIs.
   meetingNotes     Json?
+  /// Things from the meeting that might be the person's task. Shown in Pending to scan and add.
+  meetingMaybes    Json?
+  /// Set when the person finished scanning this meeting's maybes and notes in Pending.
+  reviewedAt       DateTime?
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
 

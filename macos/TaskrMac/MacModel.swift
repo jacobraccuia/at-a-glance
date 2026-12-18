@@ -215,6 +215,9 @@ final class MacModel: ObservableObject {
     @Published var archived: [MacTask] = []
     @Published var openCount: Int?
     @Published var followUps: [MacReviewCandidate] = []
+    /// Possible tasks from recent meetings, scanned in Pending under each meeting's name.
+    @Published var maybeCount = 0
+    @Published var meetingsToScan = 0
     @Published var readWarning: MacIntegrationNotice?
     @Published var pulse: MacPulse?
     @Published var error: String?
@@ -500,6 +503,10 @@ final class MacModel: ObservableObject {
     func refreshFollowUps() async {
         guard let rows: [MacReviewCandidate] = try? await api.get("integrations/candidates?pending=1") else { return }
         followUps = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+        if let reviews: [MacMeetingReview] = try? await api.get("integrations/meeting-review") {
+            maybeCount = reviews.reduce(0) { $0 + $1.maybes.count }
+            meetingsToScan = reviews.count
+        }
         let notices: [MacIntegrationNotice]? = try? await api.get("integrations/notices")
         readWarning = notices?.first { $0.kind == "read_failed" }
     }

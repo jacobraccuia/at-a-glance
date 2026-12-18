@@ -13,7 +13,7 @@ import { krispAdapter } from "../../lib/integrations/krisp/adapter.js";
 import { usableSecret } from "../../lib/integrations/mail/token.js";
 import { connectionForUser, requireConnectionOwnerOrAdmin, canReadEvidence, candidateForUser } from "../../lib/integrations/authz.js";
 import { scanHistory } from "../../lib/integrations/discover.js";
-import { publishCandidateToTask, createNotice } from "../../lib/integrations/publish.js";
+import { publishCandidateToTask, createNotice, addMeetingLineAsTask, dismissMeetingLine, stringList } from "../../lib/integrations/publish.js";
 import { completeTask } from "../../lib/tasks/service.js";
 import { evidenceForViewer, isMe, isUsersAction } from "../../lib/integrations/policy.js";
 import { identityNamesFor } from "../../lib/integrations/identity.js";
@@ -302,6 +302,7 @@ connectionsRouter.get("/candidates", async (req, res) => {
         contact: row.publishedContact,
       },
       sourceId: row.sourceId,
+      meetingTitle: row.source.eligibleTitle,
       provider: row.source.connection.provider,
       startedAt: row.source.startedAt,
       ownerName: row.ownerName,
@@ -345,6 +346,78 @@ connectionsRouter.get("/meeting-notes", async (req, res) => {
       }))
       .filter((source) => source.notes.length > 0)
   );
+});
+
+/** How far back Pending looks for meetings with maybes and notes still to scan. */
+const REVIEW_DAYS = 21;
+
+/**
+ * Meetings with lines still to scan in Pending: maybes (might be your task) and notes.
+ * Clients put pending follow-ups under the same meeting by sourceId.
+ */
+connectionsRouter.get("/meeting-review", async (req, res) => {
+  const userId = req.session.userId!;
+  const since = new Date(Date.now() - REVIEW_DAYS * 24 * 60 * 60 * 1000);
+  const sources = await prisma.sourceRecord.findMany({
+    where: {
+      connection: { userId },
+      processingState: "processed",
+      exclusionState: null,
+      reviewedAt: null,
+      OR: [{ meetingMaybes: { not: Prisma.DbNull } }, { meetingNotes: { not: Prisma.DbNull } }],
+      AND: [{ OR: [{ startedAt: { gte: since } }, { startedAt: null, updatedAt: { gte: since } }] }],
+    },
+    orderBy: [{ startedAt: "desc" }, { updatedAt: "desc" }],
+    take: 40,
+    select: { id: true, eligibleTitle: true, startedAt: true, meetingNotes: true, meetingMaybes: true, connection: { select: { provider: true } } },
+  });
+  res.json(
+    sources
+      .map((source) => ({
+        sourceId: source.id,
+        provider: source.connection.provider,
+        title: source.eligibleTitle,
+        startedAt: source.startedAt,
+        maybes: stringList(source.meetingMaybes),
+        notes: stringList(source.meetingNotes),
+      }))
+      .filter((source) => source.maybes.length > 0 || source.notes.length > 0)
+  );
+});
+
+const meetingLineSchema = z.object({
+  kind: z.enum(["maybe", "note"]),
+  text: z.string().trim().min(1).max(1000),
+  title: z.string().trim().min(1).max(500).optional(),
+});
+
+/** Add one maybe or note from a meeting as a task. */
+connectionsRouter.post("/meeting-review/:sourceId/add", async (req, res) => {
+  const parsed = meetingLineSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Pick a line to add." });
+  const result = await addMeetingLineAsTask({ userId: req.session.userId!, sourceId: req.params.sourceId, ...parsed.data });
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  res.json({ ok: true, taskId: result.taskId });
+});
+
+/** Drop one maybe from a meeting. */
+connectionsRouter.post("/meeting-review/:sourceId/dismiss", async (req, res) => {
+  const parsed = meetingLineSchema.safeParse(req.body);
+  // Notes are kept as the meeting's record, so only maybes can be dismissed one by one.
+  if (!parsed.success || parsed.data.kind !== "maybe") return res.status(400).json({ error: "Pick a maybe to dismiss." });
+  const ok = await dismissMeetingLine({ userId: req.session.userId!, sourceId: req.params.sourceId, ...parsed.data });
+  if (!ok) return res.status(404).json({ error: "Not found" });
+  res.json({ ok: true });
+});
+
+/** Done scanning a meeting: its maybes and notes leave Pending. Notes stay on the meeting. */
+connectionsRouter.post("/meeting-review/:sourceId/done", async (req, res) => {
+  const { count } = await prisma.sourceRecord.updateMany({
+    where: { id: req.params.sourceId, connection: { userId: req.session.userId! } },
+    data: { reviewedAt: new Date() },
+  });
+  if (!count) return res.status(404).json({ error: "Not found" });
+  res.json({ ok: true });
 });
 
 connectionsRouter.get("/:id/sources", async (req, res) => {

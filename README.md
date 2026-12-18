@@ -60,7 +60,10 @@ second task. Krisp lives under Account → Integrations / Meetings: connect,
 save a read-only key once, then **Start drafting from Krisp**. Follow-ups
 land in review before any task is created. A pending row shows who it is
 for, who was in the meeting, and the meeting day. Add puts that follow-up
-in **Work** and **Later**, not on Today. See `docs/krisp.md`. Legacy
+in **Work** and **Later**, not on Today. Pending groups everything under the meeting
+it came from: likely follow-ups first, then **Maybe** (things that might be
+your task) and the meeting's notes, each one tap to add. **Done scanning**
+clears a meeting's maybes and notes from Pending; notes stay on the meeting. See `docs/krisp.md`. Legacy
 ingest stays until cutover.
 
 **Feedback** is under Account. Say the change in Talk, or write it there.
