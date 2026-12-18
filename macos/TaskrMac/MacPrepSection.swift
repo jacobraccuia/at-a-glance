@@ -121,7 +121,7 @@ struct MacPrepSection: View {
                     if !showDetails {
                         Button("+ details") { showDetails = true }
                             .buttonStyle(.plain)
-                            .font(.footnote.weight(.semibold))
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(palette.accent)
                     }
                 }
@@ -166,7 +166,7 @@ struct MacPrepSection: View {
         ForEach(Array(r.steps.enumerated()), id: \.offset) { index, step in
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("\(index + 1). \(step.title)").font(.subheadline.weight(.semibold))
+                    Text("\(index + 1). \(step.title)").font(.subheadline.weight(.medium))
                     Spacer(minLength: 8)
                     if added.contains(index) {
                         Text("Added").font(.caption).foregroundStyle(palette.muted)
@@ -193,7 +193,7 @@ struct MacPrepSection: View {
         if showMore {
             ForEach(r.options, id: \.self) { option in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(option.title).font(.subheadline.weight(.semibold))
+                    Text(option.title).font(.subheadline.weight(.medium))
                     if !option.detail.isEmpty { Text(option.detail).font(.subheadline) }
                     link(option.url)
                 }
@@ -220,7 +220,7 @@ struct MacPrepSection: View {
             Task { await start(which) }
         } label: {
             Text(label)
-                .font(.subheadline.weight(.semibold))
+                .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background(palette.accent.opacity(0.12))
@@ -233,7 +233,7 @@ struct MacPrepSection: View {
     private func linkButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(label, action: action)
             .buttonStyle(.plain)
-            .font(.footnote.weight(.semibold))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(palette.accent)
     }
 

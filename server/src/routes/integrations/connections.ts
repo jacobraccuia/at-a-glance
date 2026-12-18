@@ -410,7 +410,7 @@ connectionsRouter.post("/meeting-review/:sourceId/dismiss", async (req, res) => 
   res.json({ ok: true });
 });
 
-/** Done scanning a meeting: its maybes and notes leave Pending. Notes stay on the meeting. */
+/** Hide a meeting: its maybes and notes leave Pending. Notes stay saved on the meeting. */
 connectionsRouter.post("/meeting-review/:sourceId/done", async (req, res) => {
   const { count } = await prisma.sourceRecord.updateMany({
     where: { id: req.params.sourceId, connection: { userId: req.session.userId! } },

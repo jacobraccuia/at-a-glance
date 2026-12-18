@@ -35,7 +35,7 @@ struct MacDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Task")
-                    .font(.headline)
+                    .font(.body.weight(.semibold))
                 Spacer()
                 Button("Close") { onDone() }
                 Button("Save") { Task { await save() } }
@@ -57,7 +57,7 @@ struct MacDetail: View {
                     }
                     card {
                         TextField("Title", text: $title, axis: .vertical)
-                            .font(.title3.weight(.semibold))
+                            .font(.title3.weight(.medium))
                             .lineLimit(1...10)
                             .textFieldStyle(.plain)
                         TextField("Notes", text: $notes, axis: .vertical)
@@ -106,7 +106,7 @@ struct MacDetail: View {
                                             if on { weekdays.remove(day) } else { weekdays.insert(day) }
                                         }
                                         .buttonStyle(.plain)
-                                        .font(.caption.weight(.semibold))
+                                        .font(.caption.weight(.medium))
                                         .padding(.vertical, 6)
                                         .frame(maxWidth: .infinity)
                                         .background(on ? palette.accent : palette.bg)

@@ -78,13 +78,13 @@ struct MacRowSwipe: ViewModifier {
         HStack(spacing: 6) {
             if dragX > 12, !rightSteps.isEmpty {
                 Image(systemName: "clock")
-                Text(rightSteps[max(0, rightIndex(dragX))].label).font(.caption.weight(.semibold))
+                Text(rightSteps[max(0, rightIndex(dragX))].label).font(.caption.weight(.medium))
                 Spacer()
             }
             if dragX < -12 {
                 Spacer()
                 Image(systemName: dragX <= -deleteAt ? "trash" : "archivebox")
-                Text(dragX <= -deleteAt ? "Delete" : "Archive").font(.caption.weight(.semibold))
+                Text(dragX <= -deleteAt ? "Delete" : "Archive").font(.caption.weight(.medium))
             }
         }
         .foregroundStyle(.white)

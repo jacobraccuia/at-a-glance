@@ -15,7 +15,7 @@ struct MacTalk: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Image(systemName: "sparkles").foregroundStyle(palette.accent)
-                Text(name).font(.headline)
+                Text(name).font(.body.weight(.semibold))
                 Spacer()
                 Button("New") { Task { await newChat() } }
                 Button("Close") { dismiss() }
@@ -30,7 +30,7 @@ struct MacTalk: View {
                     ForEach(messages) { message in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(message.role == "user" ? "You" : name)
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(palette.muted)
                             Text(message.content)
                                 .foregroundStyle(palette.ink)

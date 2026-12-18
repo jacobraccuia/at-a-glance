@@ -126,7 +126,7 @@ private struct LoginPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Taskr")
-                    .font(.title.bold())
+                    .font(.title.weight(.semibold))
                     .foregroundStyle(palette.ink)
                 Text("Same account as the phone.")
                     .foregroundStyle(palette.muted)

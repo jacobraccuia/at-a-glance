@@ -136,6 +136,37 @@ struct MacPendingMeeting: Identifiable {
 
     var isEmpty: Bool { candidates.isEmpty && maybes.isEmpty && notes.isEmpty }
 
+    var date: Date? { startedAt.flatMap(ISO.date) }
+
+    /// "2:30 PM", or nil when the meeting has no start time.
+    var timeLabel: String? { date?.formatted(date: .omitted, time: .shortened) }
+
+    /// Meetings under one day header each: Today, Yesterday, or "Wed, Dec 17". Keeps the order given.
+    static func byDay(_ meetings: [MacPendingMeeting]) -> [(id: String, label: String, meetings: [MacPendingMeeting])] {
+        var days: [(id: String, label: String, meetings: [MacPendingMeeting])] = []
+        let calendar = Calendar.current
+        for meeting in meetings {
+            let id: String
+            let label: String
+            if let date = meeting.date {
+                let day = calendar.startOfDay(for: date)
+                id = ISO8601DateFormatter().string(from: day)
+                if calendar.isDateInToday(day) { label = "Today" }
+                else if calendar.isDateInYesterday(day) { label = "Yesterday" }
+                else { label = day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+            } else {
+                id = "undated"
+                label = "Earlier"
+            }
+            if let i = days.firstIndex(where: { $0.id == id }) {
+                days[i].meetings.append(meeting)
+            } else {
+                days.append((id: id, label: label, meetings: [meeting]))
+            }
+        }
+        return days
+    }
+
     /// Puts each follow-up under its meeting, newest meeting first.
     static func group(candidates: [MacReviewCandidate], reviews: [MacMeetingReview]) -> [MacPendingMeeting] {
         var order: [String] = []
@@ -211,7 +242,7 @@ struct MacMeetings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Krisp").font(.headline)
+            Text("Krisp").font(.body.weight(.semibold))
             Text("Turn meeting follow-ups into tasks you review first.")
                 .font(.caption)
                 .foregroundStyle(palette.muted)
@@ -276,14 +307,14 @@ struct MacMeetings: View {
                 Button("Connect Krisp") { Task { await connect() } }
             }
 
-            Text("Follow-ups to review").font(.headline)
+            Text("Follow-ups to review").font(.body.weight(.semibold))
             if candidates.isEmpty {
                 Text("None yet. After a Krisp meeting, drafts show up here.")
                     .foregroundStyle(palette.muted)
             }
             ForEach(candidates) { candidate in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(candidate.publishedPreview.title).font(.headline)
+                    Text(candidate.publishedPreview.title).font(.body.weight(.semibold))
                     MacFollowUpContext(candidate: candidate, me: model.user?.displayName)
                     if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                         Text(next).font(.caption).foregroundStyle(palette.muted)
@@ -509,14 +540,25 @@ struct MacPendingSheet: View {
     @Environment(\.dismiss) private var dismiss
     var onChange: () async -> Void
     @State private var meetings: [MacPendingMeeting] = []
+    /// Notes show under every meeting unless turned off here; remembered between opens.
+    @AppStorage("pendingNotesOpen") private var notesOpen = true
+    /// Meetings flipped away from notesOpen one at a time.
+    @State private var flippedNotes: Set<String> = []
     @State private var loaded = false
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Pending").font(.headline)
+                Text("Pending").font(.body.weight(.semibold))
                 Spacer()
+                Button(notesOpen ? "Collapse all notes" : "Expand all notes") {
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        notesOpen.toggle()
+                        flippedNotes = []
+                    }
+                }
+                .buttonStyle(.link)
                 Button("Done") { dismiss() }
             }
             if let error {
@@ -527,8 +569,15 @@ struct MacPendingSheet: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    ForEach(meetings) { meeting in
-                        meetingSection(meeting)
+                    ForEach(MacPendingMeeting.byDay(meetings), id: \.id) { day in
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(day.label)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(palette.muted)
+                            ForEach(day.meetings) { meeting in
+                                meetingSection(meeting)
+                            }
+                        }
                     }
                 }
             }
@@ -539,19 +588,24 @@ struct MacPendingSheet: View {
 
     @ViewBuilder private func meetingSection(_ meeting: MacPendingMeeting) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
-                        .font(.title3.weight(.semibold))
-                    if let source = macSource(meeting.provider) {
-                        Text(macPendingWhen(source, meeting.startedAt))
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
-                    }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let time = meeting.timeLabel {
+                    Text(time)
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.muted)
+                }
+                Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2)
+                if let source = macSource(meeting.provider), source != "Krisp" {
+                    Text(source)
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
                 }
                 Spacer()
                 if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
-                    Button("Done scanning") { Task { await finish(sourceId) } }
+                    Button("Hide meeting") { Task { await finish(sourceId) } }
                         .buttonStyle(.link)
                         .font(.caption)
                 }
@@ -559,7 +613,7 @@ struct MacPendingSheet: View {
 
             ForEach(meeting.candidates) { candidate in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(candidate.publishedPreview.title).font(.headline)
+                    Text(candidate.publishedPreview.title).font(.body.weight(.medium))
                     MacFollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
                     if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                         Text(next).font(.caption).foregroundStyle(palette.muted)
@@ -576,7 +630,7 @@ struct MacPendingSheet: View {
             if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("MAYBE")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(palette.muted)
                         .padding(.bottom, 4)
                     ForEach(meeting.maybes, id: \.self) { line in
@@ -595,22 +649,42 @@ struct MacPendingSheet: View {
             }
 
             if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // The whole row opens the notes, not just the small arrow.
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            if flippedNotes.contains(sourceId) { flippedNotes.remove(sourceId) } else { flippedNotes.insert(sourceId) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .rotationEffect(.degrees(showsNotes(sourceId) ? 90 : 0))
+                            Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
+                                .font(.callout)
+                            Spacer()
+                        }
+                        .foregroundStyle(palette.muted)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if showsNotes(sourceId) {
                         ForEach(meeting.notes, id: \.self) { line in
                             MacMeetingLineRow(text: line, add: {
                                 Task { await addLine(sourceId, kind: "note", line) }
                             }, dismiss: nil)
                         }
+                        .padding(.leading, 18)
                     }
-                    .padding(.top, 4)
-                } label: {
-                    Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(palette.muted)
                 }
             }
         }
+    }
+
+    private func showsNotes(_ sourceId: String) -> Bool {
+        notesOpen != flippedNotes.contains(sourceId)
     }
 
     private func load() async {
@@ -705,7 +779,7 @@ private struct MacMeetingLineRow: View {
             if let dismiss {
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
-                        .font(.caption.weight(.bold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.muted)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -854,7 +928,7 @@ private struct MacFollowUpContext: View {
         VStack(alignment: .leading, spacing: 2) {
             if let line = macFollowUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me) {
                 Text(line)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
             }
             if showSource, let source = macSource(candidate.provider) {
                 Text(macPendingWhen(source, candidate.startedAt))
@@ -945,7 +1019,7 @@ struct MailboxConnect: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.body.weight(.semibold))
             Text(blurb).font(.caption).foregroundStyle(palette.muted)
             if let connection {
                 Picker("New follow-ups", selection: Binding(
@@ -1088,16 +1162,31 @@ private struct MacReviewActions: View {
     let decide: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(addLabel) { decide("publish") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.add))
-            Button("Completed") { decide("complete") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.completed))
-            Button("Keep private") { decide("keep_restricted") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.keepPrivate))
-            Button("Dismiss") { decide("dismiss") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.dismiss))
+        // One row when it fits; two rows in a narrow window instead of squeezing.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                primary
+                secondary
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) { primary }
+                HStack(spacing: 6) { secondary }
+            }
         }
+    }
+
+    @ViewBuilder private var primary: some View {
+        Button(addLabel) { decide("publish") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.add))
+        Button("Completed") { decide("complete") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.completed))
+    }
+
+    @ViewBuilder private var secondary: some View {
+        Button("Keep private") { decide("keep_restricted") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.keepPrivate))
+        Button("Dismiss") { decide("dismiss") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.dismiss))
     }
 
     // Fixed colors, dark enough that white text stays readable on every theme.
@@ -1113,12 +1202,12 @@ private struct MacReviewActionStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.callout.weight(.semibold))
+            .font(.subheadline)
             .foregroundStyle(.white)
             .lineLimit(1)
             .fixedSize()
-            .padding(.vertical, 5)
-            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
             .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
             .contentShape(Capsule())
     }

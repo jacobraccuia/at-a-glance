@@ -38,7 +38,7 @@ struct MacAccount: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                Text("Account").font(.headline)
+                Text("Account").font(.body.weight(.semibold))
                 Spacer()
                 Color.clear.frame(width: 52, height: 1)
             }
@@ -116,7 +116,7 @@ struct MacAccount: View {
                         feedbackOpen = true
                     } label: {
                         HStack {
-                            Text("Feedback").font(.headline).foregroundStyle(palette.ink)
+                            Text("Feedback").font(.body.weight(.semibold)).foregroundStyle(palette.ink)
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(palette.muted)
                         }
@@ -377,7 +377,7 @@ struct MacAccount: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.body.weight(.semibold))
             content()
         }
         .padding(12)
@@ -495,7 +495,7 @@ private struct MacNotifications: View {
 
     private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.body.weight(.semibold))
             content()
         }
         .padding(12)
@@ -516,7 +516,7 @@ struct MacRecentSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Recent").font(.headline)
+                Text("Recent").font(.body.weight(.semibold))
                 Spacer()
                 Button("Done") { dismiss() }
             }
@@ -538,7 +538,7 @@ struct MacRecentSheet: View {
                         Spacer()
                         Button("Put back") { Task { await undo(row) } }
                             .buttonStyle(.plain)
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.medium))
                     }
                 }
             }
