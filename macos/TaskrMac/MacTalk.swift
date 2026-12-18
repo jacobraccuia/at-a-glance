@@ -25,6 +25,7 @@ struct MacTalk: View {
                 .font(.caption)
                 .foregroundStyle(palette.muted)
                 .padding(.horizontal, 16)
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(messages) { message in
@@ -56,8 +57,17 @@ struct MacTalk: View {
                     if let error {
                         Text(error).font(.caption).foregroundStyle(palette.danger)
                     }
+                    if sending {
+                        Text("\(name) is thinking…").font(.caption).foregroundStyle(palette.muted)
+                    }
+                    Color.clear.frame(height: 1).id(Self.bottom)
                 }
                 .padding(16)
+            }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: messages.count) { _, _ in scrollToBottom(proxy) }
+            .onChange(of: sending) { _, _ in scrollToBottom(proxy) }
+            .onChange(of: error) { _, _ in scrollToBottom(proxy) }
             }
             HStack {
                 TextField("Ask Taskr...", text: $draft)
@@ -71,6 +81,15 @@ struct MacTalk: View {
         .frame(width: 440, height: 520)
         .background { MacSky(palette: palette) }
         .task { await load() }
+    }
+
+    private static let bottom = "talk-bottom"
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        // Let the new row lay out first, then jump to the end.
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+        }
     }
 
     private func load() async {

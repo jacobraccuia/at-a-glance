@@ -10,12 +10,33 @@ import {
   type CallMode,
 } from "./prompts.js";
 import { memoryPacket, saveMemories, type MemoryDraft } from "./memory.js";
-import { LIVE_TOOLS, safetyId } from "./tools.js";
+import { LIVE_TOOLS, safetyId, type ToolOutcome } from "./tools.js";
+import { listTasksForAssistant } from "../../tasks/service.js";
 import { createResponse, liveKey } from "./openaiHttp.js";
 import { LiveSideband, sidebandFor } from "./sideband.js";
 
 const LIVE_URL = "https://api.openai.com/v1/live/sessions";
 const BACKEND_MODEL = "gpt-6-luna";
+const TEXT_HISTORY = 30;
+
+/** Typed chat is read, not heard, and the apps show it as plain text. */
+const TYPED_CHANNEL = [
+  "Channel: typed chat. The reply is read on screen, not spoken.",
+  "Write plain text with no Markdown: no asterisks, headings, or bold. A short list may use one item per line starting with a hyphen.",
+  "Answer the latest message. Earlier turns are context, not new requests.",
+  "When they ask about their tasks, name the actual tasks. When they ask a general question, answer it from what you know.",
+].join(" ");
+
+function todaySnapshot(tasks: unknown): string {
+  if (!Array.isArray(tasks) || tasks.length === 0) return "- nothing on Today";
+  return tasks
+    .slice(0, 25)
+    .map((task) => {
+      const row = task as { title?: unknown };
+      return `- ${typeof row.title === "string" ? row.title : JSON.stringify(task)}`;
+    })
+    .join("\n");
+}
 
 /** Newest messages, oldest of that window first, so the client opens at the end. */
 export async function recentMessages(conversationId: string, take = 100) {
@@ -260,29 +281,39 @@ export async function textTurn(userId: string, text: string, conversationId?: st
     });
     return { conversationId: conversation.id, message, tasksChanged: false };
   }
-  const history = await prisma.assistantMessage.findMany({
-    where: { conversationId: conversation.id },
-    orderBy: { createdAt: "asc" },
-    take: 12,
-  });
+  // Newest turns, so the message just sent is always in view of the model.
+  const history = await recentMessages(conversation.id, TEXT_HISTORY);
+  const today = await listTasksForAssistant(userId, { horizon: "today", limit: 20 }).catch(() => null);
+  const instructions = [
+    backendInstructions({
+      personality,
+      todayISO,
+      timezone: prefs.timezone,
+      bucketNames: buckets.map((bucket) => bucket.name),
+      memoryPacket: packet,
+      focus: prefs.assistantFocus,
+      mode,
+    }),
+    TYPED_CHANNEL,
+    today ? `Today's list right now (use list_tasks for other days):\n${todaySnapshot(today.tasks)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  // Every round needs the same instructions and tools: previous_response_id does not carry them over.
+  const turn = {
+    model: BACKEND_MODEL,
+    instructions,
+    tools: LIVE_TOOLS,
+    tool_choice: "auto",
+    parallel_tool_calls: mode === "add",
+  };
+  const executed: Array<ToolOutcome & { type: string }> = [];
   let responseId = "";
   let tasksChanged = false;
   let spoken = "";
   try {
     let result = await createResponse({
-      model: BACKEND_MODEL,
-      instructions: backendInstructions({
-        personality,
-        todayISO,
-        timezone: prefs.timezone,
-        bucketNames: buckets.map((bucket) => bucket.name),
-        memoryPacket: packet,
-        focus: prefs.assistantFocus,
-        mode,
-      }),
-      tools: LIVE_TOOLS,
-      tool_choice: "auto",
-      parallel_tool_calls: mode === "add",
+      ...turn,
       input: history.map((message) => ({
         role: message.role === "assistant" ? "assistant" : "user",
         content: message.content,
@@ -298,6 +329,7 @@ export async function textTurn(userId: string, text: string, conversationId?: st
       for (const call of result.calls) {
         const outcome = await executeToolForText(userId, conversation.id, call.name, call.arguments);
         if (outcome.changed) tasksChanged = true;
+        if (outcome.changed || outcome.confirmation_required) executed.push({ type: call.name, ...outcome });
         outputs.push({
           type: "function_call_output",
           call_id: call.callId,
@@ -306,7 +338,7 @@ export async function textTurn(userId: string, text: string, conversationId?: st
       }
       spoken = result.outputText || spoken;
       result = await createResponse({
-        model: BACKEND_MODEL,
+        ...turn,
         previous_response_id: responseId,
         input: outputs,
       });
@@ -325,7 +357,7 @@ export async function textTurn(userId: string, text: string, conversationId?: st
     where: { id: conversation.id },
     data: { updatedAt: new Date(), personalityId: personality.id },
   });
-  return { conversationId: conversation.id, message, tasksChanged };
+  return { conversationId: conversation.id, message, tasksChanged, executed };
 }
 
 async function executeToolForText(userId: string, conversationId: string, name: string, args: string) {
