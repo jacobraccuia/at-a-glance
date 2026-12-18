@@ -132,7 +132,7 @@ struct MacBoard: View {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                         Text(warning.title)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                         Spacer()
                     }
                     .foregroundStyle(palette.ink)
@@ -150,10 +150,10 @@ struct MacBoard: View {
                     HStack(spacing: 8) {
                         Image(systemName: "tray.full")
                         Text(MacPendingLabel.text(pending: model.followUps.count, maybes: model.maybeCount, meetings: model.meetingsToScan))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.medium))
                     }
                     .foregroundStyle(palette.ink)
                     .padding(.horizontal, 12)
@@ -249,7 +249,7 @@ struct MacBoard: View {
         }
         if !tomorrowPending.isEmpty || !tomorrowOccurrences.isEmpty {
             Text("Tomorrow")
-                .font(.headline)
+                .font(.body.weight(.semibold))
                 .foregroundStyle(palette.ink)
                 .padding(.top, 8)
             ForEach(tomorrowPending) { task in
@@ -283,7 +283,7 @@ struct MacBoard: View {
                 EmptyView()
             } else if !stack.1.isEmpty || (stack.0 == .past && !pastOccurrences.isEmpty) {
                 Text(stack.0.label)
-                    .font(.headline)
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(palette.ink)
                     .padding(.top, index == 0 ? 4 : 12)
                 if model.landedPlace == stack.0.rawValue {
@@ -334,7 +334,7 @@ struct MacBoard: View {
                 Spacer()
                 Button("Put back") { Task { await model.reopen(task.id) } }
                     .buttonStyle(.plain)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(palette.accent)
             }
             .padding(10)
@@ -365,9 +365,9 @@ struct MacBoard: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.success)
-                    Text("Done").font(.headline).foregroundStyle(palette.ink)
+                    Text("Done").font(.body.weight(.semibold)).foregroundStyle(palette.ink)
                     Text("\(doneHere.count + doneOccurrences.count)")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(palette.muted)
                     Spacer()
                     Image(systemName: "chevron.down")
@@ -507,7 +507,7 @@ struct MacBoard: View {
                         Task { await send() }
                     } label: {
                         Image(systemName: "arrow.right")
-                            .font(.body.weight(.semibold))
+                            .font(.body.weight(.medium))
                             .frame(width: 28, height: 28)
                             .background(draft.isEmpty ? palette.chip : palette.accent)
                             .foregroundStyle(draft.isEmpty ? palette.muted : palette.onAccent)
@@ -679,7 +679,7 @@ struct MacBoard: View {
     private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.medium))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(on ? palette.accent : palette.chip)
@@ -742,7 +742,7 @@ struct MacTaskLine: View {
                         .multilineTextAlignment(.leading)
                     if let stamp {
                         Text(stamp)
-                            .font(.caption.weight(.bold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(stamp == "Done" ? palette.success : palette.muted)
                     }
                     if hasMeta { meta }
@@ -926,7 +926,7 @@ private struct MacPulseCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Stats").font(.headline).foregroundStyle(palette.ink)
+            Text("Stats").font(.body.weight(.semibold)).foregroundStyle(palette.ink)
             HStack(alignment: .top) {
                 cell("Made", "\(pulse.made)", "\(pulse.madeThisWeek) this week")
                 cell("Solved", "\(pulse.solved)", "\(pulse.solvedThisWeek) this week")
@@ -945,8 +945,8 @@ private struct MacPulseCard: View {
 
     private func cell(_ label: String, _ value: String, _ note: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
-            Text(value).font(.title3.weight(.semibold)).foregroundStyle(palette.ink)
+            Text(label).font(.caption.weight(.medium)).foregroundStyle(palette.muted)
+            Text(value).font(.title3.weight(.medium)).foregroundStyle(palette.ink)
             Text(note).font(.caption).foregroundStyle(palette.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

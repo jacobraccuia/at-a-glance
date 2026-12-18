@@ -211,7 +211,7 @@ struct MacMeetings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Krisp").font(.headline)
+            Text("Krisp").font(.body.weight(.semibold))
             Text("Turn meeting follow-ups into tasks you review first.")
                 .font(.caption)
                 .foregroundStyle(palette.muted)
@@ -276,14 +276,14 @@ struct MacMeetings: View {
                 Button("Connect Krisp") { Task { await connect() } }
             }
 
-            Text("Follow-ups to review").font(.headline)
+            Text("Follow-ups to review").font(.body.weight(.semibold))
             if candidates.isEmpty {
                 Text("None yet. After a Krisp meeting, drafts show up here.")
                     .foregroundStyle(palette.muted)
             }
             ForEach(candidates) { candidate in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(candidate.publishedPreview.title).font(.headline)
+                    Text(candidate.publishedPreview.title).font(.body.weight(.semibold))
                     MacFollowUpContext(candidate: candidate, me: model.user?.displayName)
                     if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                         Text(next).font(.caption).foregroundStyle(palette.muted)
@@ -509,13 +509,15 @@ struct MacPendingSheet: View {
     @Environment(\.dismiss) private var dismiss
     var onChange: () async -> Void
     @State private var meetings: [MacPendingMeeting] = []
+    /// Meetings whose notes are showing.
+    @State private var openNotes: Set<String> = []
     @State private var loaded = false
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Pending").font(.headline)
+                Text("Pending").font(.body.weight(.semibold))
                 Spacer()
                 Button("Done") { dismiss() }
             }
@@ -542,7 +544,7 @@ struct MacPendingSheet: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
-                        .font(.title3.weight(.semibold))
+                        .font(.title3.weight(.medium))
                     if let source = macSource(meeting.provider) {
                         Text(macPendingWhen(source, meeting.startedAt))
                             .font(.caption)
@@ -559,7 +561,7 @@ struct MacPendingSheet: View {
 
             ForEach(meeting.candidates) { candidate in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(candidate.publishedPreview.title).font(.headline)
+                    Text(candidate.publishedPreview.title).font(.body.weight(.semibold))
                     MacFollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
                     if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
                         Text(next).font(.caption).foregroundStyle(palette.muted)
@@ -576,7 +578,7 @@ struct MacPendingSheet: View {
             if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("MAYBE")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(palette.muted)
                         .padding(.bottom, 4)
                     ForEach(meeting.maybes, id: \.self) { line in
@@ -595,19 +597,35 @@ struct MacPendingSheet: View {
             }
 
             if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // The whole row opens the notes, not just the small arrow.
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            if openNotes.contains(sourceId) { openNotes.remove(sourceId) } else { openNotes.insert(sourceId) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .rotationEffect(.degrees(openNotes.contains(sourceId) ? 90 : 0))
+                            Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
+                                .font(.callout)
+                            Spacer()
+                        }
+                        .foregroundStyle(palette.muted)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if openNotes.contains(sourceId) {
                         ForEach(meeting.notes, id: \.self) { line in
                             MacMeetingLineRow(text: line, add: {
                                 Task { await addLine(sourceId, kind: "note", line) }
                             }, dismiss: nil)
                         }
+                        .padding(.leading, 18)
                     }
-                    .padding(.top, 4)
-                } label: {
-                    Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(palette.muted)
                 }
             }
         }
@@ -705,7 +723,7 @@ private struct MacMeetingLineRow: View {
             if let dismiss {
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
-                        .font(.caption.weight(.bold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.muted)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -854,7 +872,7 @@ private struct MacFollowUpContext: View {
         VStack(alignment: .leading, spacing: 2) {
             if let line = macFollowUpFor(owner: candidate.ownerName, speaker: candidate.evidence?.speaker, me: me) {
                 Text(line)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
             }
             if showSource, let source = macSource(candidate.provider) {
                 Text(macPendingWhen(source, candidate.startedAt))
@@ -945,7 +963,7 @@ struct MailboxConnect: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.body.weight(.semibold))
             Text(blurb).font(.caption).foregroundStyle(palette.muted)
             if let connection {
                 Picker("New follow-ups", selection: Binding(
@@ -1088,16 +1106,31 @@ private struct MacReviewActions: View {
     let decide: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(addLabel) { decide("publish") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.add))
-            Button("Completed") { decide("complete") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.completed))
-            Button("Keep private") { decide("keep_restricted") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.keepPrivate))
-            Button("Dismiss") { decide("dismiss") }
-                .buttonStyle(MacReviewActionStyle(fill: Self.dismiss))
+        // One row when it fits; two rows in a narrow window instead of squeezing.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                primary
+                secondary
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) { primary }
+                HStack(spacing: 6) { secondary }
+            }
         }
+    }
+
+    @ViewBuilder private var primary: some View {
+        Button(addLabel) { decide("publish") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.add))
+        Button("Completed") { decide("complete") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.completed))
+    }
+
+    @ViewBuilder private var secondary: some View {
+        Button("Keep private") { decide("keep_restricted") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.keepPrivate))
+        Button("Dismiss") { decide("dismiss") }
+            .buttonStyle(MacReviewActionStyle(fill: Self.dismiss))
     }
 
     // Fixed colors, dark enough that white text stays readable on every theme.
@@ -1113,12 +1146,12 @@ private struct MacReviewActionStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.callout.weight(.semibold))
+            .font(.subheadline)
             .foregroundStyle(.white)
             .lineLimit(1)
             .fixedSize()
-            .padding(.vertical, 5)
-            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
             .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
             .contentShape(Capsule())
     }

@@ -1181,13 +1181,13 @@ private struct CandidateActions: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 primary
                 secondary
             }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) { primary }
-                HStack(spacing: 8) { secondary }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) { primary }
+                HStack(spacing: 6) { secondary }
             }
         }
     }
@@ -1221,12 +1221,12 @@ private struct ReviewActionStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(.subheadline.weight(.medium))
             .foregroundStyle(.white)
             .lineLimit(1)
             .fixedSize()
             .padding(.vertical, 6)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
     }
 }

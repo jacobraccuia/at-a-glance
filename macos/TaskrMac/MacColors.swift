@@ -180,7 +180,7 @@ struct MacAccentButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
+            .font(.body.weight(.medium))
             .foregroundStyle(palette.onAccent)
             .padding(.vertical, 6)
             .padding(.horizontal, 14)

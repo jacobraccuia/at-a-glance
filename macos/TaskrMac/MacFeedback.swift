@@ -36,7 +36,7 @@ struct MacFeedback: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                Text("Feedback").font(.headline)
+                Text("Feedback").font(.body.weight(.semibold))
                 Spacer()
                 Color.clear.frame(width: 52, height: 1)
             }
@@ -91,7 +91,7 @@ struct MacFeedback: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title.uppercased())
-            .font(.caption.weight(.semibold))
+            .font(.caption.weight(.medium))
             .foregroundStyle(palette.muted)
             .padding(.top, 6)
     }
@@ -102,7 +102,7 @@ struct MacFeedback: View {
                 Text(item.text)
                     .foregroundStyle(palette.ink)
                 Text(item.statusText ?? stateLabel(item.status))
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(stateColor(item))
                 if item.status == "failed" || item.status == "stored", let detail = item.detail, !detail.isEmpty {
                     Text(detail).font(.caption)

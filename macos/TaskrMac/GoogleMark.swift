@@ -115,7 +115,7 @@ struct GoogleSignInButton: View {
                 GoogleMark()
                     .frame(width: 18, height: 18)
                 Text("Sign in with Google")
-                    .font(.body.weight(.semibold))
+                    .font(.body.weight(.medium))
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
