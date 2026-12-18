@@ -4,7 +4,8 @@ import type { Task } from "@prisma/client";
 import { prisma } from "../../db/client.js";
 import { logTaskEvent } from "../taskEvents.js";
 import { ensureDefaultBucket } from "../defaultBucket.js";
-import { listBucketLessons, matchLesson } from "../assistant/bucketLessons.js";
+import { listBucketLessons, matchLesson, rememberBucketChoice } from "../assistant/bucketLessons.js";
+import { learnedEstimate, rememberEstimate } from "../assistant/estimateLessons.js";
 import { attachRepeatRule } from "./repeat.js";
 import { describeRepeat, specFromFields } from "../repeatPhrase.js";
 import {
@@ -283,9 +284,17 @@ export async function updateTaskFields(
   }
   const updated = await prisma.task.update({ where: { id: task.id }, data });
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "updated", payload: { via: "assistant", fields } });
+  let learnedNote = "";
+  if (typeof fields.estimateMinutes === "number" && fields.estimateMinutes > 0 && fields.estimateMinutes !== task.estimateMinutes) {
+    await rememberEstimate(userId, updated.title, fields.estimateMinutes, task.estimateMinutes);
+    learnedNote = ` Similar tasks will start at ${fields.estimateMinutes} minutes.`;
+  }
+  if (typeof data.bucketId === "string" && data.bucketId !== task.bucketId) {
+    await rememberBucketChoice(userId, updated.title, data.bucketId);
+  }
   return {
     ok: true,
-    summary: `Updated "${updated.title}"`,
+    summary: `Updated "${updated.title}".${learnedNote}`,
     taskId: updated.id,
     taskTitle: updated.title,
     httpBody: updated,
@@ -320,11 +329,14 @@ export async function createAssistantTask(
     const match = buckets.find((b) => b.name.toLowerCase() === input.bucketName!.toLowerCase());
     if (match) bucketId = match.id;
   }
-  const learned = matchLesson(title, lessons);
+  // A bucket they named wins over one learned from past moves.
+  const learned = input.bucketName && bucketId !== home.id ? null : matchLesson(title, lessons);
   if (learned) {
     const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
     if (match) bucketId = match.id;
   }
+  // No estimate given: start from what they told us last time for the same kind of task.
+  const guessed = input.estimateMinutes == null ? await learnedEstimate(userId, title) : null;
   const horizon = input.horizon ?? "today";
   const dated = horizon !== "later";
   const task = await prisma.task.create({
@@ -336,7 +348,8 @@ export async function createAssistantTask(
       status: dated ? "active" : "captured",
       bucketId,
       importance: input.importance ?? undefined,
-      estimateMinutes: input.estimateMinutes ?? undefined,
+      estimateMinutes: input.estimateMinutes ?? guessed ?? undefined,
+      estimateConfidence: input.estimateMinutes == null && guessed != null ? "low" : undefined,
       attentionDate: horizon === "later" ? undefined : attentionOn(horizon, windows, tz, input.timeMinutes),
     },
   });
@@ -346,7 +359,9 @@ export async function createAssistantTask(
   const place = horizon === "later" ? "Later" : horizon;
   return {
     ok: true,
-    summary: repeat ? `Added "${title}" ${describeRepeat(repeat)}.` : `Added "${title}". It's in ${place}.`,
+    summary:
+      (repeat ? `Added "${title}" ${describeRepeat(repeat)}.` : `Added "${title}". It's in ${place}.`) +
+      (guessed != null ? ` Estimated ${guessed} minutes, from last time.` : ""),
     taskId: task.id,
     taskTitle: title,
     httpBody: task,
@@ -446,14 +461,22 @@ export async function easyWinsForAssistant(userId: string, minutes: number, buck
   return { ok: true, summary, tasks: wins };
 }
 
-export async function resolveOwnedTask(userId: string, taskId: string | undefined, query: string | undefined) {
+/** "open" for edits and Done, "closed" for reopen: an old finished "Buy milk" must not block the new one. */
+export async function resolveOwnedTask(
+  userId: string,
+  taskId: string | undefined,
+  query: string | undefined,
+  scope: "open" | "closed" | "any" = "any",
+) {
   if (taskId) {
     const task = await ownedTask(userId, taskId);
     return task;
   }
   if (!query) return null;
+  const statuses: Task["status"][] =
+    scope === "open" ? ["captured", "active"] : scope === "closed" ? ["completed", "dropped"] : ["captured", "active", "completed", "dropped"];
   const tasks = await prisma.task.findMany({
-    where: { userId, status: { in: ["captured", "active", "completed", "dropped"] } },
+    where: { userId, status: { in: statuses } },
     orderBy: { updatedAt: "desc" },
     take: 80,
   });

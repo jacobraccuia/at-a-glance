@@ -18,6 +18,12 @@ interface LiveConversation {
   messages: ChatMessage[];
 }
 
+interface ActionRow {
+  id: string;
+  summary: string;
+  undo: { kind: string; taskId: string } | null;
+}
+
 function chatMessages(messages: ChatMessage[] | undefined): ChatMessage[] {
   return coalesceMessages((messages ?? []).filter((message) => message.channel !== "system"));
 }
@@ -225,6 +231,40 @@ export function LiveSheet() {
   const scroller = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<Phase>("ended");
   phaseRef.current = phase;
+  const [actions, setActions] = useState<ActionRow[]>([]);
+  const [undone, setUndone] = useState<Set<string>>(() => new Set());
+  const openedAt = useRef<string>(new Date().toISOString());
+  const conversationRef = useRef<string | null>(null);
+  conversationRef.current = conversationId;
+
+  // What Puck changed since this sheet opened, each with one-tap undo.
+  useEffect(() => {
+    if (!open) return;
+    openedAt.current = new Date().toISOString();
+    setActions([]);
+    setUndone(new Set());
+    const refresh = () => {
+      const id = conversationRef.current;
+      if (!id) return;
+      api
+        .get<ActionRow[]>(`/assistant/live/conversation/${id}/actions?since=${encodeURIComponent(openedAt.current)}`)
+        .then((rows) => setActions(rows.slice(-4)))
+        .catch(() => undefined);
+    };
+    window.addEventListener("taskr-tasks-changed", refresh);
+    return () => window.removeEventListener("taskr-tasks-changed", refresh);
+  }, [open]);
+
+  async function undoAction(row: ActionRow) {
+    if (!row.undo) return;
+    try {
+      await api.post("/assistant/undo", row.undo);
+      setUndone((current) => new Set(current).add(row.id));
+      window.dispatchEvent(new CustomEvent("taskr-tasks-changed"));
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : "Undo failed");
+    }
+  }
 
   const loadConversation = useCallback(async () => {
     const conversation = await api.get<LiveConversation>("/assistant/live/conversation");
@@ -545,6 +585,20 @@ export function LiveSheet() {
               <span className="assistant-bubble-body">{message.content}</span>
             </p>
           ))}
+          {actions.length > 0 && (
+            <ul className="live-actions">
+              {actions.map((row) => (
+                <li key={row.id}>
+                  <span>{undone.has(row.id) ? `Undone: ${row.summary}` : row.summary}</span>
+                  {row.undo && !undone.has(row.id) && (
+                    <button type="button" onClick={() => undoAction(row)}>
+                      Undo
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {caption && <p className="voice-live-caption">{caption}</p>}
           {error && <p className="voice-sheet-status">{error}</p>}
         </div>

@@ -18,6 +18,9 @@ struct MacTalk: View {
                 Text(name).font(.body.weight(.semibold))
                 Spacer()
                 Button("New") { Task { await newChat() } }
+                Button("Delete") { Task { await deleteChat() } }
+                    .disabled(conversationId == nil || messages.isEmpty)
+                    .help("Delete this chat. Memory stays.")
                 Button("Close") { dismiss() }
             }
             .padding(16)
@@ -25,8 +28,22 @@ struct MacTalk: View {
                 .font(.caption)
                 .foregroundStyle(palette.muted)
                 .padding(.horizontal, 16)
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    if messages.isEmpty && !sending {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Try asking").font(.caption).foregroundStyle(palette.muted)
+                            ForEach(Self.suggestions, id: \.self) { line in
+                                Button(line) {
+                                    draft = line
+                                    Task { await send() }
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(palette.accent)
+                            }
+                        }
+                    }
                     ForEach(messages) { message in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(message.role == "user" ? "You" : name)
@@ -56,8 +73,17 @@ struct MacTalk: View {
                     if let error {
                         Text(error).font(.caption).foregroundStyle(palette.danger)
                     }
+                    if sending {
+                        Text("\(name) is thinking…").font(.caption).foregroundStyle(palette.muted)
+                    }
+                    Color.clear.frame(height: 1).id(Self.bottom)
                 }
                 .padding(16)
+            }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: messages.count) { _, _ in scrollToBottom(proxy) }
+            .onChange(of: sending) { _, _ in scrollToBottom(proxy) }
+            .onChange(of: error) { _, _ in scrollToBottom(proxy) }
             }
             HStack {
                 TextField("Ask Taskr...", text: $draft)
@@ -71,6 +97,20 @@ struct MacTalk: View {
         .frame(width: 440, height: 520)
         .background { MacSky(palette: palette) }
         .task { await load() }
+    }
+
+    private static let bottom = "talk-bottom"
+    private static let suggestions = [
+        "What's on today?",
+        "What did I get done this week?",
+        "I have 20 minutes. What should I do?",
+    ]
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        // Let the new row lay out first, then jump to the end.
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+        }
     }
 
     private func load() async {
@@ -120,6 +160,16 @@ struct MacTalk: View {
         if let created: MacConversation = try? await model.api.post("assistant/live/conversation", body: Body(note: nil)) {
             conversationId = created.id
             messages = []
+        }
+    }
+
+    private func deleteChat() async {
+        guard let id = conversationId else { return }
+        do {
+            try await model.api.delete("assistant/live/conversation/\(id)")
+            messages = []
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 

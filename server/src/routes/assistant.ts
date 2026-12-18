@@ -244,7 +244,7 @@ assistantRouter.get("/easy-wins", async (req, res) => {
 // ---------- One-tap undo of the last consequential action ----------
 
 const undoSchema = z.object({
-  kind: z.enum(["complete", "drop", "snooze", "reopen"]),
+  kind: z.enum(["create", "complete", "drop", "snooze", "reopen"]),
   taskId: z.string().uuid(),
 });
 
@@ -259,7 +259,14 @@ assistantRouter.post("/undo", async (req, res) => {
   if (!task) return res.status(404).json({ error: "Task not found" });
 
   let updated;
-  if (kind === "complete") {
+  if (kind === "create") {
+    // undo a task Puck just added -> remove it (reopen brings it back)
+    updated = await prisma.task.update({
+      where: { id: taskId },
+      data: { status: "dropped", droppedAt: new Date() },
+    });
+    await logTaskEvent(prisma, { taskId, userId, type: "dropped", payload: { via: "assistant-undo" } });
+  } else if (kind === "complete") {
     updated = await prisma.task.update({
       where: { id: taskId },
       data: { status: "active", completedAt: null },

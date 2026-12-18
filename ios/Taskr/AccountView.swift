@@ -342,6 +342,9 @@ private struct AssistantSettings: View {
     @State private var memories: [MemoryRow] = []
     @State private var voiceUsage: UsageRow?
     @State private var personalityError: String?
+    @State private var chatsCleared = false
+    @State private var confirmChats = false
+    @State private var learned: [LearnedRow] = []
 
     var body: some View {
         List {
@@ -403,6 +406,34 @@ private struct AssistantSettings: View {
                     }
                 }
             }
+            Section {
+                if learned.isEmpty {
+                    Text("Nothing yet.").foregroundStyle(palette.muted)
+                }
+                ForEach(learned) { row in
+                    HStack {
+                        Text(row.text)
+                        Spacer()
+                        Button("Forget") { Task { await forget(row) } }
+                            .font(.caption)
+                    }
+                }
+            } header: {
+                Text("What I've learned")
+            } footer: {
+                Text("From your own corrections. Anything you say outright wins.")
+            }
+            Section {
+                Button(chatsCleared ? "Chats deleted" : "Delete all chats", role: .destructive) {
+                    confirmChats = true
+                }
+                .disabled(chatsCleared)
+            } footer: {
+                Text("What you and the assistant said, typed or spoken. Audio is never kept. Memory stays unless you delete it.")
+            }
+        }
+        .confirmationDialog("Delete every chat?", isPresented: $confirmChats, titleVisibility: .visible) {
+            Button("Delete all chats", role: .destructive) { Task { await clearChats() } }
         }
         .navigationTitle("Assistant")
         .navigationBarTitleDisplayMode(.inline)
@@ -418,6 +449,7 @@ private struct AssistantSettings: View {
             assistantChoices = remote
         }
         memories = (try? await model.api.get("assistant/memory")) ?? []
+        learned = (try? await model.api.get("assistant/learned")) ?? []
         voiceUsage = try? await model.api.get("assistant/live/usage")
         let me: MePersonality? = try? await model.api.get("auth/me")
         if let id = me?.personalityId { personalityId = id }
@@ -459,6 +491,26 @@ private struct AssistantSettings: View {
         try? await model.api.delete("assistant/memory")
         memories = []
     }
+
+    private func clearChats() async {
+        do {
+            try await model.api.delete("assistant/live/conversations")
+            chatsCleared = true
+        } catch {
+            personalityError = error.localizedDescription
+        }
+    }
+
+    private func forget(_ row: LearnedRow) async {
+        try? await model.api.delete("assistant/learned/\(row.kind)/\(row.id)")
+        learned.removeAll { $0.id == row.id }
+    }
+}
+
+private struct LearnedRow: Decodable, Identifiable {
+    let id: String
+    let kind: String
+    let text: String
 }
 
 private struct BucketRenameRow: View {

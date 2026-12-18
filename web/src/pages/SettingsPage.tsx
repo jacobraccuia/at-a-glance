@@ -14,6 +14,12 @@ interface Personality {
   description: string;
 }
 
+interface LearnedRow {
+  id: string;
+  kind: string;
+  text: string;
+}
+
 interface MemoryRow {
   id: string;
   kind: string;
@@ -36,12 +42,15 @@ export function SettingsPage() {
   const [focus, setFocus] = useState("both");
   const [personalityError, setPersonalityError] = useState<string | null>(null);
   const [memories, setMemories] = useState<MemoryRow[]>([]);
+  const [chatsCleared, setChatsCleared] = useState(false);
+  const [learned, setLearned] = useState<LearnedRow[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [home, setHome] = useState<HomeChoice>(readHome);
 
   useEffect(() => {
     api.get<Personality[]>("/assistant/personalities").then(setPersonalities).catch(() => undefined);
     api.get<MemoryRow[]>("/assistant/memory").then(setMemories).catch(() => undefined);
+    api.get<LearnedRow[]>("/assistant/learned").then(setLearned).catch(() => undefined);
     api.get<{ personalityId?: string; assistantFocus?: string }>("/auth/me").then((me) => {
       if (me.personalityId) setPersonalityId(me.personalityId);
       if (me.assistantFocus === "chat" || me.assistantFocus === "both" || me.assistantFocus === "task") {
@@ -88,6 +97,21 @@ export function SettingsPage() {
   async function clearMemory() {
     await api.delete("/assistant/memory");
     setMemories([]);
+  }
+
+  async function forget(row: LearnedRow) {
+    await api.delete(`/assistant/learned/${row.kind}/${row.id}`);
+    setLearned((rows) => rows.filter((item) => item.id !== row.id));
+  }
+
+  async function clearChats() {
+    if (!window.confirm("Delete every chat with the assistant? Memory stays unless you delete it too.")) return;
+    try {
+      await api.delete("/assistant/live/conversations");
+      setChatsCleared(true);
+    } catch {
+      setChatsCleared(false);
+    }
   }
 
   return (
@@ -182,6 +206,24 @@ export function SettingsPage() {
             Delete all memory
           </button>
         )}
+        <h2>What I've learned</h2>
+        <p className="muted small">From your own corrections. Anything you say outright wins.</p>
+        {learned.length === 0 && <p className="muted small">Nothing yet.</p>}
+        <ul className="memory-list">
+          {learned.map((row) => (
+            <li key={row.id}>
+              <span>{row.text}</span>
+              <button type="button" onClick={() => forget(row)}>
+                Forget
+              </button>
+            </li>
+          ))}
+        </ul>
+        <h2>Chats</h2>
+        <p className="muted small">What you and the assistant said, typed or spoken. Audio is never kept.</p>
+        <button type="button" onClick={clearChats} disabled={chatsCleared}>
+          {chatsCleared ? "Chats deleted" : "Delete all chats"}
+        </button>
       </section>
       <section className="account-block">
         <h2>Integrations</h2>

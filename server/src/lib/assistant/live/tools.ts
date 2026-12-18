@@ -15,8 +15,9 @@ import {
 } from "../../tasks/service.js";
 import type { HorizonName } from "../../horizons.js";
 import { saveFeedback } from "../../features/requests.js";
+import { saveMemories } from "./memory.js";
 
-const MUTATIONS = new Set(["create_task", "file_feature", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
+const MUTATIONS = new Set(["set_preference", "create_task", "file_feature", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
 export const MAX_MUTATIONS_PER_DELEGATION = 12;
 
 const dropTokens = new Map<string, { userId: string; taskId: string; expires: number }>();
@@ -81,6 +82,13 @@ export interface ToolOutcome {
   confirmation_required?: boolean;
   confirmationToken?: string;
   tasks?: unknown;
+  taskId?: string;
+  undo?: { kind: string; taskId: string };
+}
+
+/** Pass the changed task and its undo through, so the chat can offer one-tap undo. */
+function done(result: { summary: string; taskId: string; undo?: { kind: string; taskId: string } }): ToolOutcome {
+  return { ok: true, summary: result.summary, changed: true, taskId: result.taskId, undo: result.undo };
 }
 
 export async function executeTool(userId: string, name: string, argsJson: string): Promise<ToolOutcome> {
@@ -102,7 +110,7 @@ export async function executeTool(userId: string, name: string, argsJson: string
         return { ok: true, summary: result.summary, changed: false, tasks: result.tasks };
       }
       case "get_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "any");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         return {
           ok: true,
@@ -110,6 +118,63 @@ export async function executeTool(userId: string, name: string, argsJson: string
           changed: false,
           tasks: [{ id: task.id, title: task.title, status: task.status, notes: task.notes, estimateMinutes: task.estimateMinutes }],
         };
+      }
+      case "list_done": {
+        const since = typeof args.since === "string" ? new Date(args.since) : null;
+        const from = since && !Number.isNaN(since.getTime()) ? since : new Date(Date.now() - 7 * 86_400_000);
+        const rows = await prisma.task.findMany({
+          where: { userId, status: "completed", completedAt: { gte: from } },
+          orderBy: { completedAt: "desc" },
+          take: 60,
+          select: { id: true, title: true, completedAt: true },
+        });
+        const occurrences = await prisma.taskOccurrence.count({
+          where: { task: { userId }, status: "completed", completedAt: { gte: from } },
+        });
+        return {
+          ok: true,
+          summary: `${rows.length} tasks finished since ${from.toISOString().slice(0, 10)}, plus ${occurrences} repeating check-offs.`,
+          changed: false,
+          tasks: rows.map((row) => ({ id: row.id, title: row.title, completedOn: row.completedAt?.toISOString().slice(0, 10) })),
+        };
+      }
+      case "set_preference": {
+        const value = str(args.value) ?? "";
+        const setting = str(args.setting);
+        const data: Record<string, unknown> = {};
+        let said = "";
+        if (setting === "hide_work") {
+          const on = /^(true|yes|on|hide)$/i.test(value);
+          data.hideWork = on;
+          said = on ? "Work is hidden until you turn it back on." : "Work shows again.";
+        } else if (setting === "easy_win_minutes") {
+          const asked = Number.parseInt(value, 10);
+          if (!(asked > 0)) return { ok: false, summary: "Say a number of minutes: 15, 30, or 45.", changed: false };
+          // The apps offer 15, 30, and 45.
+          const minutes = [15, 30, 45].reduce((best, option) => (Math.abs(option - asked) < Math.abs(best - asked) ? option : best), 30);
+          data.winMinutes = minutes;
+          said = `Easy wins now look for about ${minutes} minutes.`;
+        } else if (setting === "home_list") {
+          if (value !== "today" && value !== "all") return { ok: false, summary: "The home list can be Today or Everything.", changed: false };
+          data.home = value;
+          said = value === "today" ? "The app opens on Today." : "The app opens on Everything.";
+        } else if (setting === "focus") {
+          if (value !== "task" && value !== "both" && value !== "chat") return { ok: false, summary: "Focus can be tasks, both, or chat.", changed: false };
+          data.assistantFocus = value;
+          said = `Focus set to ${value}. It applies from the next conversation.`;
+        } else {
+          // No switch for this yet: keep it as something they told us, and say so plainly.
+          const text = value.slice(0, 280);
+          if (text.length < 3) return { ok: false, summary: "Say the preference in a few words.", changed: false };
+          await saveMemories(userId, [{ kind: "preference", text, source: "stated" }]);
+          return {
+            ok: true,
+            summary: `Saved as a preference: "${text}". Taskr has no setting that enforces this yet, so it guides how I help rather than changing alerts.`,
+            changed: false,
+          };
+        }
+        await prisma.userPreferences.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+        return { ok: true, summary: said, changed: true };
       }
       case "list_easy_wins": {
         const minutes = typeof args.minutes === "number" ? args.minutes : 30;
@@ -136,7 +201,7 @@ export async function executeTool(userId: string, name: string, argsJson: string
           timeMinutes: typeof args.timeMinutes === "number" ? args.timeMinutes : null,
         });
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done({ ...result, undo: { kind: "create", taskId: result.taskId } });
       }
       case "file_feature": {
         const title = str(args.title) ?? "";
@@ -144,10 +209,17 @@ export async function executeTool(userId: string, name: string, argsJson: string
         const detail = str(args.detail);
         const saved = await saveFeedback(userId, detail ? `${title}\n${detail}` : title);
         if (!saved) return { ok: false, summary: "Feedback needs a few words.", changed: false };
-        return { ok: true, summary: `Saved in Feedback: "${title}". It waits there until you start it.`, changed: false };
+        const building = saved.status === "queued" || saved.status === "running";
+        return {
+          ok: true,
+          summary: building
+            ? `Saved in Feedback: "${title}". Build automatically is on, so the build has started.`
+            : `Saved in Feedback: "${title}". It waits there until you start it.`,
+          changed: false,
+        };
       }
       case "update_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const result = await updateTaskFields(userId, task.id, {
           title: str(args.title),
@@ -158,44 +230,44 @@ export async function executeTool(userId: string, name: string, argsJson: string
           waitingOn: args.waitingOn === null ? null : str(args.waitingOn),
         });
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       case "complete_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const result = await completeTask(userId, task.id, "occurrence");
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       case "reopen_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "closed");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const result = await reopenTask(userId, task.id);
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       case "reschedule_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const when = horizon(args.horizon);
         if (when) {
           const result = await setHorizon(userId, task.id, when);
           if (!result.ok) return { ok: false, summary: result.error, changed: false };
-          return { ok: true, summary: result.summary, changed: true };
+          return done(result);
         }
         if (typeof args.until === "string") {
           const until = new Date(args.until);
           if (Number.isNaN(until.getTime())) return { ok: false, summary: "That time was not usable.", changed: false };
           const result = await snoozeTask(userId, task.id, until);
           if (!result.ok) return { ok: false, summary: result.error, changed: false };
-          return { ok: true, summary: result.summary, changed: true };
+          return done(result);
         }
         return { ok: false, summary: "Say today, tomorrow, next week, later, or a time.", changed: false };
       }
       case "drop_task": {
         const token = str(args.confirmationToken);
         if (!token) {
-          const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+          const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
           if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
           const issued = issueDropToken(userId, task.id);
           return {
@@ -210,7 +282,7 @@ export async function executeTool(userId: string, name: string, argsJson: string
         if (!taskId) return { ok: false, summary: "That confirmation expired. Ask again before removing anything.", changed: false };
         const result = await dropTask(userId, taskId);
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       default:
         return { ok: false, summary: "That action is not available.", changed: false };
@@ -260,6 +332,13 @@ export const LIVE_TOOLS = [
     taskId: { type: "string" },
     query: { type: "string" },
   }),
+  fn("list_done", "What they actually finished since a date. Use for 'what did I get done this week/month'. Only cite tasks this returns.", {
+    since: { type: "string", description: "ISO date, such as the first of the month. Defaults to 7 days ago." },
+  }),
+  fn("set_preference", "Change a setting when they state one ('hide work', 'open on Today', 'easy wins should be 15 minutes'). Anything without a matching setting, such as 'don't remind me about personal things during work meetings', goes in as other with their words: it is saved, not enforced.", {
+    setting: { type: "string", enum: ["hide_work", "easy_win_minutes", "home_list", "focus", "other"] },
+    value: { type: "string", description: "hide_work: on or off. easy_win_minutes: 15, 30, or 45. home_list: today or all. focus: task, both, or chat. other: the preference in their words." },
+  }, ["setting", "value"]),
   fn("list_easy_wins", "Only when asked for a short window. Tasks with a fitting estimate or effort. A blank estimate is not short.", {
     minutes: { type: "integer" },
     bucketName: { type: "string" },

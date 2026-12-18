@@ -25,6 +25,7 @@ model User {
   taskEvents    TaskEvent[]
   conversations AssistantConversation[]
   lessons       BucketLesson[]
+  estimateLessons EstimateLesson[]
   memories      PersonalMemory[]
   liveSessions  LiveSession[]
   liveUsages    LiveUsage[]
@@ -121,6 +122,23 @@ model Bucket {
 }
 
 /// A task title the user placed by hand, and the bucket they chose.
+/// A time estimate the user corrected ("three hours, not thirty minutes").
+/// Used as a starting estimate for new tasks about the same thing.
+model EstimateLesson {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phrase    String
+  minutes   Int
+  /// What the estimate was before they corrected it.
+  previous  Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, phrase])
+  @@index([userId, updatedAt])
+}
+
 model BucketLesson {
   id        String   @id @default(uuid())
   userId    String
