@@ -28,6 +28,9 @@ struct TaskBoardView: View {
     @State private var recentOpen = false
     @State private var pulse: TaskPulse?
     @State private var followUps: [ReviewCandidate] = []
+    /// Possible tasks from recent meetings, scanned in Pending under each meeting's name.
+    @State private var maybeCount = 0
+    @State private var meetingsToScan = 0
     @State private var followUpsOpen = false
     @State private var readWarning: IntegrationNotice?
     /// Starts shut. Opening shows a short page, then more as that page reaches the screen.
@@ -252,13 +255,13 @@ struct TaskBoardView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if !showingArchive && !followUps.isEmpty {
+                if !showingArchive && (!followUps.isEmpty || meetingsToScan > 0) {
                     Button {
                         followUpsOpen = true
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "tray.full")
-                            Text(followUps.count == 1 ? "1 pending task" : "\(followUps.count) pending tasks")
+                            Text(PendingLabel.text(pending: followUps.count, maybes: maybeCount, meetings: meetingsToScan))
                                 .font(.subheadline.weight(.semibold))
                             Spacer()
                             Image(systemName: "chevron.right")
@@ -641,6 +644,10 @@ struct TaskBoardView: View {
     private func refreshFollowUps() async {
         guard let rows: [ReviewCandidate] = try? await model.api.get("integrations/candidates?pending=1") else { return }
         followUps = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+        if let reviews: [MeetingReview] = try? await model.api.get("integrations/meeting-review") {
+            maybeCount = reviews.reduce(0) { $0 + $1.maybes.count }
+            meetingsToScan = reviews.count
+        }
         let notices: [IntegrationNotice]? = try? await model.api.get("integrations/notices")
         readWarning = notices?.first { $0.kind == "read_failed" }
     }

@@ -57,7 +57,7 @@ struct MacBoard: View {
         .sheet(isPresented: $followUpsOpen) {
             MacPendingSheet { await model.reload() }
                 .environmentObject(model)
-                .frame(width: 460, height: 560)
+                .frame(width: 560, height: 640)
         }
         .sheet(isPresented: $model.talkOpen) {
             MacTalk()
@@ -145,11 +145,11 @@ struct MacBoard: View {
                 }
                 .buttonStyle(.plain)
             }
-            if model.bucketSpot != "__archive", !model.followUps.isEmpty {
+            if model.bucketSpot != "__archive", !model.followUps.isEmpty || model.meetingsToScan > 0 {
                 Button { followUpsOpen = true } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "tray.full")
-                        Text(model.followUps.count == 1 ? "1 pending task" : "\(model.followUps.count) pending tasks")
+                        Text(MacPendingLabel.text(pending: model.followUps.count, maybes: model.maybeCount, meetings: model.meetingsToScan))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Image(systemName: "chevron.right")

@@ -83,6 +83,8 @@ struct MacReviewCandidate: Decodable, Identifiable {
     let reviewState: String?
     let ownerName: String?
     let ownershipNote: String?
+    let sourceId: String?
+    let meetingTitle: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -102,11 +104,88 @@ struct MacReviewCandidate: Decodable, Identifiable {
         reviewState = try c.decodeIfPresent(String.self, forKey: .reviewState)
         ownerName = try c.decodeIfPresent(String.self, forKey: .ownerName)
         ownershipNote = try c.decodeIfPresent(String.self, forKey: .ownershipNote)
+        sourceId = try c.decodeIfPresent(String.self, forKey: .sourceId)
+        meetingTitle = try c.decodeIfPresent(String.self, forKey: .meetingTitle)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, group, publicationOutcome, publishedPreview, evidence, provider, startedAt, reviewState, ownerName, ownershipNote
+        case id, group, publicationOutcome, publishedPreview, evidence, provider, startedAt, reviewState, ownerName, ownershipNote, sourceId, meetingTitle
     }
+}
+
+/// A recent meeting's lines still to scan: maybes (might be your task) and notes.
+struct MacMeetingReview: Decodable {
+    let sourceId: String
+    let provider: String?
+    let title: String?
+    let startedAt: String?
+    var maybes: [String]
+    var notes: [String]
+}
+
+/// One meeting in Pending: its likely follow-ups first, then maybes, then notes.
+struct MacPendingMeeting: Identifiable {
+    let id: String
+    let sourceId: String?
+    let title: String?
+    let provider: String?
+    let startedAt: String?
+    var candidates: [MacReviewCandidate]
+    var maybes: [String]
+    var notes: [String]
+
+    var isEmpty: Bool { candidates.isEmpty && maybes.isEmpty && notes.isEmpty }
+
+    /// Puts each follow-up under its meeting, newest meeting first.
+    static func group(candidates: [MacReviewCandidate], reviews: [MacMeetingReview]) -> [MacPendingMeeting] {
+        var order: [String] = []
+        var byId: [String: MacPendingMeeting] = [:]
+        for review in reviews {
+            order.append(review.sourceId)
+            byId[review.sourceId] = MacPendingMeeting(
+                id: review.sourceId, sourceId: review.sourceId, title: review.title, provider: review.provider,
+                startedAt: review.startedAt, candidates: [], maybes: review.maybes, notes: review.notes
+            )
+        }
+        for candidate in candidates {
+            let key = candidate.sourceId ?? "candidate-\(candidate.id)"
+            if byId[key] == nil {
+                order.append(key)
+                byId[key] = MacPendingMeeting(
+                    id: key, sourceId: candidate.sourceId, title: candidate.meetingTitle, provider: candidate.provider,
+                    startedAt: candidate.startedAt, candidates: [], maybes: [], notes: []
+                )
+            }
+            byId[key]?.candidates.append(candidate)
+        }
+        let groups = order.compactMap { byId[$0] }
+        return groups.enumerated().sorted { a, b in
+            let left = a.element.startedAt.flatMap(ISO.date)
+            let right = b.element.startedAt.flatMap(ISO.date)
+            switch (left, right) {
+            case let (l?, r?) where l != r: return l > r
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+}
+
+/// "3 pending tasks · 5 maybes" for the bar that opens Pending. Meetings with only notes left read "2 meetings to scan".
+enum MacPendingLabel {
+    static func text(pending: Int, maybes: Int, meetings: Int) -> String {
+        var parts: [String] = []
+        if pending > 0 { parts.append(pending == 1 ? "1 pending task" : "\(pending) pending tasks") }
+        if maybes > 0 { parts.append(maybes == 1 ? "1 maybe" : "\(maybes) maybes") }
+        if parts.isEmpty && meetings > 0 { parts.append(meetings == 1 ? "1 meeting to scan" : "\(meetings) meetings to scan") }
+        return parts.isEmpty ? "Pending" : parts.joined(separator: " · ")
+    }
+}
+
+private struct MacMeetingLineBody: Encodable {
+    let kind: String
+    let text: String
 }
 
 struct MacMeetings: View {
@@ -429,7 +508,8 @@ struct MacPendingSheet: View {
     @Environment(\.macColors) private var palette
     @Environment(\.dismiss) private var dismiss
     var onChange: () async -> Void
-    @State private var items: [MacReviewCandidate] = []
+    @State private var meetings: [MacPendingMeeting] = []
+    @State private var loaded = false
     @State private var error: String?
 
     var body: some View {
@@ -442,25 +522,13 @@ struct MacPendingSheet: View {
             if let error {
                 Text(error).font(.caption).foregroundStyle(palette.danger)
             }
-            if items.isEmpty {
+            if loaded && meetings.isEmpty {
                 Text("Nothing waiting.").foregroundStyle(palette.muted)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(items) { candidate in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(candidate.publishedPreview.title).font(.headline)
-                            MacFollowUpContext(candidate: candidate, me: model.user?.displayName)
-                            if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
-                                Text(next).font(.caption).foregroundStyle(palette.muted)
-                            }
-                            MacReviewActions(addLabel: "Add") { action in Task { await decide(candidate.id, action) } }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border))
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(meetings) { meeting in
+                        meetingSection(meeting)
                     }
                 }
             }
@@ -469,27 +537,184 @@ struct MacPendingSheet: View {
         .task { await load() }
     }
 
+    @ViewBuilder private func meetingSection(_ meeting: MacPendingMeeting) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(meeting.title?.isEmpty == false ? meeting.title! : "Meeting")
+                        .font(.title3.weight(.semibold))
+                    if let source = macSource(meeting.provider) {
+                        Text(macPendingWhen(source, meeting.startedAt))
+                            .font(.caption)
+                            .foregroundStyle(palette.muted)
+                    }
+                }
+                Spacer()
+                if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
+                    Button("Done scanning") { Task { await finish(sourceId) } }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                }
+            }
+
+            ForEach(meeting.candidates) { candidate in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(candidate.publishedPreview.title).font(.headline)
+                    MacFollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
+                    if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
+                        Text(next).font(.caption).foregroundStyle(palette.muted)
+                    }
+                    MacReviewActions(addLabel: "Add") { action in Task { await decide(candidate.id, action) } }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border))
+            }
+
+            if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("MAYBE")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.muted)
+                        .padding(.bottom, 4)
+                    ForEach(meeting.maybes, id: \.self) { line in
+                        MacMeetingLineRow(text: line, add: {
+                            Task { await addLine(sourceId, kind: "maybe", line) }
+                        }, dismiss: {
+                            Task { await dismissLine(sourceId, line) }
+                        })
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surface.opacity(0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            }
+
+            if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(meeting.notes, id: \.self) { line in
+                            MacMeetingLineRow(text: line, add: {
+                                Task { await addLine(sourceId, kind: "note", line) }
+                            }, dismiss: nil)
+                        }
+                    }
+                    .padding(.top, 4)
+                } label: {
+                    Text(meeting.notes.count == 1 ? "1 note" : "\(meeting.notes.count) notes")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(palette.muted)
+                }
+            }
+        }
+    }
+
     private func load() async {
         do {
-            let rows: [MacReviewCandidate] = try await model.api.get("integrations/candidates?pending=1")
-            items = rows.filter { ($0.reviewState ?? "pending") == "pending" }
+            async let pending: [MacReviewCandidate] = model.api.get("integrations/candidates?pending=1")
+            async let reviews: [MacMeetingReview] = model.api.get("integrations/meeting-review")
+            let rows = try await pending.filter { ($0.reviewState ?? "pending") == "pending" }
+            let lines = (try? await reviews) ?? []
+            meetings = MacPendingMeeting.group(candidates: rows, reviews: lines)
             error = nil
         } catch {
+            self.error = error.localizedDescription
+        }
+        loaded = true
+    }
+
+    /// Runs a change with the list updated right away, and puts it back if the server says no.
+    private func optimistic(_ change: (inout [MacPendingMeeting]) -> Void, _ call: () async throws -> Void) async {
+        let before = meetings
+        var next = meetings
+        change(&next)
+        meetings = next.filter { !$0.isEmpty }
+        do {
+            try await call()
+            error = nil
+            await model.refreshFollowUps()
+            await onChange()
+        } catch {
+            meetings = before
             self.error = error.localizedDescription
         }
     }
 
     private func decide(_ id: String, _ action: String) async {
-        // Every choice takes the card off the list, so drop it now and put just that card back if the server says no.
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        let removed = items.remove(at: index)
-        do {
+        await optimistic({ groups in
+            for i in groups.indices { groups[i].candidates.removeAll { $0.id == id } }
+        }, {
             try await model.api.postVoid("integrations/candidates/\(id)/decide", body: DecideMacBody(action: action))
-            await onChange()
-        } catch {
-            if !items.contains(where: { $0.id == id }) { items.insert(removed, at: min(index, items.count)) }
-            self.error = error.localizedDescription
+        })
+    }
+
+    private func addLine(_ sourceId: String, kind: String, _ line: String) async {
+        await optimistic({ groups in removeLine(&groups, sourceId, kind: kind, line) }, {
+            try await model.api.postVoid(
+                "integrations/meeting-review/\(sourceId)/add",
+                body: MacMeetingLineBody(kind: kind, text: line)
+            )
+        })
+    }
+
+    private func dismissLine(_ sourceId: String, _ line: String) async {
+        await optimistic({ groups in removeLine(&groups, sourceId, kind: "maybe", line) }, {
+            try await model.api.postVoid(
+                "integrations/meeting-review/\(sourceId)/dismiss",
+                body: MacMeetingLineBody(kind: "maybe", text: line)
+            )
+        })
+    }
+
+    private func finish(_ sourceId: String) async {
+        await optimistic({ groups in
+            for i in groups.indices where groups[i].sourceId == sourceId {
+                groups[i].maybes = []
+                groups[i].notes = []
+            }
+        }, {
+            try await model.api.postVoid("integrations/meeting-review/\(sourceId)/done", body: EmptyMacJSON())
+        })
+    }
+
+    private func removeLine(_ groups: inout [MacPendingMeeting], _ sourceId: String, kind: String, _ line: String) {
+        for i in groups.indices where groups[i].sourceId == sourceId {
+            if kind == "maybe" { groups[i].maybes.removeAll { $0 == line } } else { groups[i].notes.removeAll { $0 == line } }
         }
+    }
+}
+
+/// One maybe or note: the line, a quick Add, and for maybes a dismiss.
+private struct MacMeetingLineRow: View {
+    @Environment(\.macColors) private var palette
+    let text: String
+    let add: () -> Void
+    let dismiss: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(text)
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Add", action: add)
+                .buttonStyle(MacReviewActionStyle(fill: MacReviewActions.add))
+            if let dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.muted)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
@@ -622,6 +847,8 @@ private struct MacFollowUpContext: View {
     @Environment(\.macColors) private var palette
     let candidate: MacReviewCandidate
     let me: String?
+    /// Off inside Pending, where the meeting header already says where and when.
+    var showSource = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -629,7 +856,7 @@ private struct MacFollowUpContext: View {
                 Text(line)
                     .font(.subheadline.weight(.semibold))
             }
-            if let source = macSource(candidate.provider) {
+            if showSource, let source = macSource(candidate.provider) {
                 Text(macPendingWhen(source, candidate.startedAt))
                     .font(.caption)
                     .foregroundStyle(palette.muted)

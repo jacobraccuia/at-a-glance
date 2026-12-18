@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client.js";
 import { logTaskEvent } from "../taskEvents.js";
 import type { PublishPreview } from "./policy.js";
@@ -125,6 +126,100 @@ export async function publishCandidateToTask(input: {
   });
 
   return { ok: true as const, taskId: task.id, created: true };
+}
+
+/**
+ * Turn one line from a meeting (a maybe or a note) into a task, filed like a published follow-up,
+ * then take that line off the meeting so it stops showing in Pending.
+ */
+export async function addMeetingLineAsTask(input: {
+  userId: string;
+  sourceId: string;
+  kind: MeetingLineKind;
+  text: string;
+  title?: string;
+}) {
+  const source = await prisma.sourceRecord.findFirst({
+    where: { id: input.sourceId, connection: { userId: input.userId } },
+    select: { id: true, eligibleTitle: true, startedAt: true, meetingNotes: true, meetingMaybes: true },
+  });
+  if (!source) return { ok: false as const, status: 404, error: "Not found" };
+  const field = input.kind === "maybe" ? "meetingMaybes" : "meetingNotes";
+  const lines = stringList(source[field]);
+  const text = input.text.trim();
+  if (!lines.includes(text)) return { ok: false as const, status: 404, error: "That line is gone. Pull to refresh." };
+
+  const title = (input.title?.trim() || text).replace(/[.\s]+$/, "").slice(0, 500);
+  const [placement, prefs] = await Promise.all([
+    defaultsForSource(input.sourceId).then((defaults) => placementFor(input.userId, defaults)),
+    prisma.userPreferences.findUnique({ where: { userId: input.userId }, select: { timezone: true } }),
+  ]);
+  const notes = composeTaskNotes({
+    // A note keeps its full sentence in the task when the title was shortened.
+    summary: title === text ? null : text,
+    meetingTitle: source.eligibleTitle,
+    meetingStartedAt: source.startedAt,
+    timezone: prefs?.timezone ?? "UTC",
+  });
+
+  const task = await prisma.$transaction(async (tx) => {
+    const created = await tx.task.create({
+      data: {
+        userId: input.userId,
+        bucketId: placement.bucketId,
+        hardDeadline: placement.hardDeadline,
+        deadlineSource: placement.hardDeadline ? "inferred" : null,
+        title,
+        notes,
+        origin: "import",
+        status: "active",
+      },
+    });
+    await logTaskEvent(tx, {
+      taskId: created.id,
+      userId: input.userId,
+      type: "created",
+      payload: { source: "meeting-line", kind: input.kind },
+    });
+    await tx.taskSourceLink.upsert({
+      where: { taskId_sourceId: { taskId: created.id, sourceId: source.id } },
+      create: { userId: input.userId, taskId: created.id, sourceId: source.id },
+      update: {},
+    });
+    await tx.sourceRecord.update({
+      where: { id: source.id },
+      data: { [field]: withoutLine(lines, text) },
+    });
+    return created;
+  });
+  return { ok: true as const, taskId: task.id };
+}
+
+/** Take one maybe or note off a meeting without making a task. */
+export async function dismissMeetingLine(input: { userId: string; sourceId: string; kind: MeetingLineKind; text: string }) {
+  const source = await prisma.sourceRecord.findFirst({
+    where: { id: input.sourceId, connection: { userId: input.userId } },
+    select: { id: true, meetingNotes: true, meetingMaybes: true },
+  });
+  if (!source) return false;
+  const field = input.kind === "maybe" ? "meetingMaybes" : "meetingNotes";
+  const lines = stringList(source[field]);
+  await prisma.sourceRecord.update({
+    where: { id: source.id },
+    data: { [field]: withoutLine(lines, input.text.trim()) },
+  });
+  return true;
+}
+
+export type MeetingLineKind = "maybe" | "note";
+
+export function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((line): line is string => typeof line === "string") : [];
+}
+
+function withoutLine(lines: string[], text: string) {
+  const rest = lines.filter((line) => line !== text);
+  return rest.length ? rest : Prisma.DbNull;
 }
 
 /**

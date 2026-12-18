@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createResponse } from "../assistant/live/openaiHttp.js";
 
-export const EXTRACTION_SCHEMA_VERSION = "candidate-v3";
+export const EXTRACTION_SCHEMA_VERSION = "candidate-v4";
 
 /** Trim a list from the model instead of failing the whole meeting when it runs long. */
 function clipList(max: number) {
@@ -42,6 +42,8 @@ const extractionSchema = z.object({
   candidates: z.array(candidateSchema).max(40),
   /** Things worth remembering that are not tasks for the person: decisions, ideas, FYIs, other people's work. */
   notes: z.array(z.string()).transform(clipList(25)).optional(),
+  /** Things that might be the person's task but the meeting doesn't make it clear. Shown to scan and add. */
+  maybes: z.array(z.string()).transform(clipList(15)).optional(),
   coverageNote: z.string().max(500).nullable().optional(),
 });
 
@@ -67,7 +69,7 @@ export async function extractCandidates(input: {
           {
             type: "input_text",
             text: [
-              "Read this meeting, email, or message and sort what matters into two lists: tasks and notes.",
+              "Read this meeting, email, or message and sort what matters into three lists: tasks, maybes, and notes.",
               "Return JSON only matching the schema.",
               "TASKS (candidates): something the listed identity has to go do after this meeting, that they would forget or drop if it were not written down.",
               "A task needs evidence the listed identity said they would do it or was asked to and accepted. Presence, proposing, agreeing, or shared we language is not ownership.",
@@ -77,9 +79,11 @@ export async function extractCandidates(input: {
               "For example, 'send Sam the deck', 'add Q3 numbers to the deck', and 'fix the logo on slide 4' are one task 'Send Sam the updated deck' with the other two as details.",
               "Never return two tasks that would be done in the same sitting or that one person would naturally write as a single to-do.",
               "NOTES: put everything else worth remembering in notes instead of tasks. That includes decisions made, ideas and suggestions, things to consider or keep in mind, status updates, numbers and dates mentioned, other people's commitments, and anything already done during the meeting.",
-              "Also put vague intentions in notes, such as follow up, circle back, touch base, or look into it, unless the source says exactly what to send or find out.",
+              "MAYBES: things that might be a task for the listed identity but the source does not make it clear. That includes vague intentions such as follow up, circle back, touch base, or look into it; soft offers such as I can take a look; things someone suggested the person could do; and actions where it is unclear who will do it.",
+              "Write each maybe as a short command that starts with a verb, under 10 words, specific enough to act on, such as 'Follow up with Dana on the contract'. Never repeat something already returned as a task.",
+              "A maybe must plausibly be the listed identity's own action. Other people's commitments, decisions, and FYIs go in notes, not maybes.",
               "Write each note as one short plain sentence that makes sense on its own a week later. Combine related points into one note. Skip small talk and logistics of the meeting itself.",
-              "When unsure whether something is a task or a note, make it a note. A note is never lost, it just does not ask for action.",
+              "When unsure whether something is a task, make it a maybe if the person might have to act on it, otherwise a note. The person scans maybes later and adds the real ones.",
               "Most meetings produce zero to five tasks. More than eight usually means related items were not merged or notes were returned as tasks.",
               "For each task, write summary: two to four plain sentences recapping the part of the conversation the task came from, so the person can pick it up a week later without the recording.",
               "The summary says what was being discussed, who said or asked for what (by name when the source names them), and why it matters, including any deadline, dependency, or reason given. Call the listed identity you. Do not restate the title or list the details again.",
@@ -111,10 +115,11 @@ export async function extractCandidates(input: {
         schema: {
           type: "object",
           additionalProperties: false,
-          required: ["coverageNote", "notes", "candidates"],
+          required: ["coverageNote", "notes", "maybes", "candidates"],
           properties: {
             coverageNote: { type: ["string", "null"] },
             notes: { type: "array", items: { type: "string" } },
+            maybes: { type: "array", items: { type: "string" } },
             candidates: {
               type: "array",
               items: {
