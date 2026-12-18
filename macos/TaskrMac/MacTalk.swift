@@ -31,6 +31,19 @@ struct MacTalk: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    if messages.isEmpty && !sending {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Try asking").font(.caption).foregroundStyle(palette.muted)
+                            ForEach(Self.suggestions, id: \.self) { line in
+                                Button(line) {
+                                    draft = line
+                                    Task { await send() }
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(palette.accent)
+                            }
+                        }
+                    }
                     ForEach(messages) { message in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(message.role == "user" ? "You" : name)
@@ -87,6 +100,11 @@ struct MacTalk: View {
     }
 
     private static let bottom = "talk-bottom"
+    private static let suggestions = [
+        "What's on today?",
+        "What did I get done this week?",
+        "I have 20 minutes. What should I do?",
+    ]
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         // Let the new row lay out first, then jump to the end.
