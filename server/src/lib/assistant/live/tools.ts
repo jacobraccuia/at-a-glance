@@ -15,8 +15,9 @@ import {
 } from "../../tasks/service.js";
 import type { HorizonName } from "../../horizons.js";
 import { saveFeedback } from "../../features/requests.js";
+import { saveMemories } from "./memory.js";
 
-const MUTATIONS = new Set(["create_task", "file_feature", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
+const MUTATIONS = new Set(["set_preference", "create_task", "file_feature", "update_task", "complete_task", "reopen_task", "reschedule_task", "drop_task"]);
 export const MAX_MUTATIONS_PER_DELEGATION = 12;
 
 const dropTokens = new Map<string, { userId: string; taskId: string; expires: number }>();
@@ -136,6 +137,44 @@ export async function executeTool(userId: string, name: string, argsJson: string
           changed: false,
           tasks: rows.map((row) => ({ id: row.id, title: row.title, completedOn: row.completedAt?.toISOString().slice(0, 10) })),
         };
+      }
+      case "set_preference": {
+        const value = str(args.value) ?? "";
+        const setting = str(args.setting);
+        const data: Record<string, unknown> = {};
+        let said = "";
+        if (setting === "hide_work") {
+          const on = /^(true|yes|on|hide)$/i.test(value);
+          data.hideWork = on;
+          said = on ? "Work is hidden until you turn it back on." : "Work shows again.";
+        } else if (setting === "easy_win_minutes") {
+          const asked = Number.parseInt(value, 10);
+          if (!(asked > 0)) return { ok: false, summary: "Say a number of minutes: 15, 30, or 45.", changed: false };
+          // The apps offer 15, 30, and 45.
+          const minutes = [15, 30, 45].reduce((best, option) => (Math.abs(option - asked) < Math.abs(best - asked) ? option : best), 30);
+          data.winMinutes = minutes;
+          said = `Easy wins now look for about ${minutes} minutes.`;
+        } else if (setting === "home_list") {
+          if (value !== "today" && value !== "all") return { ok: false, summary: "The home list can be Today or Everything.", changed: false };
+          data.home = value;
+          said = value === "today" ? "The app opens on Today." : "The app opens on Everything.";
+        } else if (setting === "focus") {
+          if (value !== "task" && value !== "both" && value !== "chat") return { ok: false, summary: "Focus can be tasks, both, or chat.", changed: false };
+          data.assistantFocus = value;
+          said = `Focus set to ${value}. It applies from the next conversation.`;
+        } else {
+          // No switch for this yet: keep it as something they told us, and say so plainly.
+          const text = value.slice(0, 280);
+          if (text.length < 3) return { ok: false, summary: "Say the preference in a few words.", changed: false };
+          await saveMemories(userId, [{ kind: "preference", text, source: "stated" }]);
+          return {
+            ok: true,
+            summary: `Saved as a preference: "${text}". Taskr has no setting that enforces this yet, so it guides how I help rather than changing alerts.`,
+            changed: false,
+          };
+        }
+        await prisma.userPreferences.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+        return { ok: true, summary: said, changed: true };
       }
       case "list_easy_wins": {
         const minutes = typeof args.minutes === "number" ? args.minutes : 30;
@@ -296,6 +335,10 @@ export const LIVE_TOOLS = [
   fn("list_done", "What they actually finished since a date. Use for 'what did I get done this week/month'. Only cite tasks this returns.", {
     since: { type: "string", description: "ISO date, such as the first of the month. Defaults to 7 days ago." },
   }),
+  fn("set_preference", "Change a setting when they state one ('hide work', 'open on Today', 'easy wins should be 15 minutes'). Anything without a matching setting, such as 'don't remind me about personal things during work meetings', goes in as other with their words: it is saved, not enforced.", {
+    setting: { type: "string", enum: ["hide_work", "easy_win_minutes", "home_list", "focus", "other"] },
+    value: { type: "string", description: "hide_work: on or off. easy_win_minutes: 15, 30, or 45. home_list: today or all. focus: task, both, or chat. other: the preference in their words." },
+  }, ["setting", "value"]),
   fn("list_easy_wins", "Only when asked for a short window. Tasks with a fitting estimate or effort. A blank estimate is not short.", {
     minutes: { type: "integer" },
     bucketName: { type: "string" },

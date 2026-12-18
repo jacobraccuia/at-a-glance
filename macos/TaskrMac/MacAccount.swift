@@ -14,6 +14,9 @@ struct MacAccount: View {
     @State private var savedFocus = "task"
     @State private var focusReady = false
     @State private var memories: [MacMemory] = []
+    @State private var chatsCleared = false
+    @State private var confirmChats = false
+    @State private var learned: [MacLearned] = []
     @State private var usage: MacUsage?
     @State private var error: String?
     @State private var deleteTarget: MacBucket?
@@ -188,6 +191,29 @@ struct MacAccount: View {
                                 Task { await clearMemory() }
                             }
                         }
+                        Text("What I've learned").font(.caption.weight(.semibold))
+                        if learned.isEmpty {
+                            Text("Nothing yet. It learns from your corrections.")
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
+                        }
+                        ForEach(learned) { row in
+                            HStack {
+                                Text(row.text).font(.caption)
+                                Spacer()
+                                Button("Forget") { Task { await forget(row) } }
+                                    .font(.caption)
+                            }
+                        }
+                        Button(chatsCleared ? "Chats deleted" : "Delete all chats", role: .destructive) {
+                            confirmChats = true
+                        }
+                        .disabled(chatsCleared)
+                        .confirmationDialog("Delete every chat?", isPresented: $confirmChats) {
+                            Button("Delete all chats", role: .destructive) { Task { await clearChats() } }
+                        } message: {
+                            Text("What you and the assistant said, typed or spoken. Memory stays unless you delete it.")
+                        }
                     }
                     if let error {
                         Text(error).font(.caption).foregroundStyle(palette.danger)
@@ -225,6 +251,7 @@ struct MacAccount: View {
             choices = remote
         }
         memories = (try? await model.api.get("assistant/memory")) ?? []
+        learned = (try? await model.api.get("assistant/learned")) ?? []
         usage = try? await model.api.get("assistant/live/usage")
         if let me: MacUser = try? await model.api.get("auth/me") {
             if let id = me.personalityId { personalityId = id }
@@ -362,6 +389,20 @@ struct MacAccount: View {
     private func clearMemory() async {
         try? await model.api.delete("assistant/memory")
         memories = []
+    }
+
+    private func forget(_ row: MacLearned) async {
+        try? await model.api.delete("assistant/learned/\(row.kind)/\(row.id)")
+        learned.removeAll { $0.id == row.id }
+    }
+
+    private func clearChats() async {
+        do {
+            try await model.api.delete("assistant/live/conversations")
+            chatsCleared = true
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func nameBinding(_ bucket: MacBucket) -> Binding<String> {
@@ -602,4 +643,10 @@ private extension Color {
         let color = NSColor(self).usingColorSpace(.sRGB) ?? .gray
         return String(format: "#%02X%02X%02X", Int(color.redComponent * 255), Int(color.greenComponent * 255), Int(color.blueComponent * 255))
     }
+}
+
+struct MacLearned: Decodable, Identifiable {
+    let id: String
+    let kind: String
+    let text: String
 }

@@ -4,7 +4,8 @@ import type { Task } from "@prisma/client";
 import { prisma } from "../../db/client.js";
 import { logTaskEvent } from "../taskEvents.js";
 import { ensureDefaultBucket } from "../defaultBucket.js";
-import { listBucketLessons, matchLesson } from "../assistant/bucketLessons.js";
+import { listBucketLessons, matchLesson, rememberBucketChoice } from "../assistant/bucketLessons.js";
+import { learnedEstimate, rememberEstimate } from "../assistant/estimateLessons.js";
 import { attachRepeatRule } from "./repeat.js";
 import { describeRepeat, specFromFields } from "../repeatPhrase.js";
 import {
@@ -283,9 +284,17 @@ export async function updateTaskFields(
   }
   const updated = await prisma.task.update({ where: { id: task.id }, data });
   await logTaskEvent(prisma, { taskId: task.id, userId, type: "updated", payload: { via: "assistant", fields } });
+  let learnedNote = "";
+  if (typeof fields.estimateMinutes === "number" && fields.estimateMinutes > 0 && fields.estimateMinutes !== task.estimateMinutes) {
+    await rememberEstimate(userId, updated.title, fields.estimateMinutes, task.estimateMinutes);
+    learnedNote = ` Similar tasks will start at ${fields.estimateMinutes} minutes.`;
+  }
+  if (typeof data.bucketId === "string" && data.bucketId !== task.bucketId) {
+    await rememberBucketChoice(userId, updated.title, data.bucketId);
+  }
   return {
     ok: true,
-    summary: `Updated "${updated.title}"`,
+    summary: `Updated "${updated.title}".${learnedNote}`,
     taskId: updated.id,
     taskTitle: updated.title,
     httpBody: updated,
@@ -326,6 +335,8 @@ export async function createAssistantTask(
     const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
     if (match) bucketId = match.id;
   }
+  // No estimate given: start from what they told us last time for the same kind of task.
+  const guessed = input.estimateMinutes == null ? await learnedEstimate(userId, title) : null;
   const horizon = input.horizon ?? "today";
   const dated = horizon !== "later";
   const task = await prisma.task.create({
@@ -337,7 +348,8 @@ export async function createAssistantTask(
       status: dated ? "active" : "captured",
       bucketId,
       importance: input.importance ?? undefined,
-      estimateMinutes: input.estimateMinutes ?? undefined,
+      estimateMinutes: input.estimateMinutes ?? guessed ?? undefined,
+      estimateConfidence: input.estimateMinutes == null && guessed != null ? "low" : undefined,
       attentionDate: horizon === "later" ? undefined : attentionOn(horizon, windows, tz, input.timeMinutes),
     },
   });
@@ -347,7 +359,9 @@ export async function createAssistantTask(
   const place = horizon === "later" ? "Later" : horizon;
   return {
     ok: true,
-    summary: repeat ? `Added "${title}" ${describeRepeat(repeat)}.` : `Added "${title}". It's in ${place}.`,
+    summary:
+      (repeat ? `Added "${title}" ${describeRepeat(repeat)}.` : `Added "${title}". It's in ${place}.`) +
+      (guessed != null ? ` Estimated ${guessed} minutes, from last time.` : ""),
     taskId: task.id,
     taskTitle: title,
     httpBody: task,

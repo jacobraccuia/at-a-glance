@@ -42,6 +42,13 @@ private struct LiveLine: Decodable, Identifiable {
     var isChat: Bool { channel != "system" }
 }
 
+struct LiveActionRow: Decodable, Identifiable {
+    struct Undo: Codable { let kind: String; let taskId: String }
+    let id: String
+    let summary: String
+    let undo: Undo?
+}
+
 private struct LiveTextResult: Decodable {
     let message: LiveLine
     let tasksChanged: Bool
@@ -72,6 +79,10 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
     @Published fileprivate var lines: [LiveLine] = []
     @Published var personalityName = "Puck"
     @Published var errorText: String?
+    /// What Puck changed since this call opened, each with one-tap undo.
+    @Published var actions: [LiveActionRow] = []
+    @Published var undone: Set<String> = []
+    private let openedAt = ISO8601DateFormatter().string(from: Date())
     let conversationId: String
 
     private let api: APIClient
@@ -372,6 +383,7 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
                 if let row: LivePoll = try? await self.api.get("assistant/live/sessions/\(id)") {
                     if self.seenChange >= 0, row.changeSeq != self.seenChange {
                         self.onTasksChanged?()
+                        await self.refreshActions()
                         await TodayGlance.refresh(api: self.api, accentHex: self.accentHex)
                         if self.mode == "add" { AddedNote.ping() }
                     }
@@ -456,6 +468,25 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
         stagedTail = ""
     }
 
+    func refreshActions() async {
+        let since = openedAt.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? openedAt
+        if let rows: [LiveActionRow] = try? await api.get("assistant/live/conversation/\(conversationId)/actions?since=\(since)") {
+            actions = Array(rows.suffix(4))
+        }
+    }
+
+    func undo(_ row: LiveActionRow) async -> Bool {
+        guard let undo = row.undo else { return false }
+        do {
+            try await api.postVoid("assistant/undo", body: undo)
+            undone.insert(row.id)
+            return true
+        } catch {
+            errorText = error.localizedDescription
+            return false
+        }
+    }
+
     func sendText(_ text: String) async -> Bool {
         struct Body: Encodable { let text: String; let conversationId: String; let mode: String }
         do {
@@ -464,6 +495,7 @@ final class LiveCall: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTC
                 body: Body(text: text, conversationId: conversationId, mode: mode)
             )
             lines.append(result.message)
+            if result.tasksChanged { await refreshActions() }
             return result.tasksChanged
         } catch {
             errorText = error.localizedDescription
@@ -608,6 +640,12 @@ struct LiveTalkSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(spokenLines) { line in
                             bubble(line.content, role: line.role, live: line.id == "live-tail").id(line.id)
+                        }
+                        if let call = callHolder.call {
+                            ActionStrip(call: call) {
+                                model.boardRevision += 1
+                                await TodayGlance.refresh(api: model.api, accentHex: model.accentHex)
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -754,6 +792,38 @@ struct LiveTalkSheet: View {
         if changed {
             model.boardRevision += 1
             await TodayGlance.refresh(api: model.api, accentHex: model.accentHex)
+        }
+    }
+}
+
+/// Puck's changes in this call, each with Undo.
+private struct ActionStrip: View {
+    @ObservedObject var call: LiveCall
+    var onUndo: () async -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        if !call.actions.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(call.actions) { row in
+                    let gone = call.undone.contains(row.id)
+                    HStack {
+                        Text(gone ? "Undone: \(row.summary)" : row.summary)
+                            .font(.caption)
+                            .foregroundStyle(palette.muted)
+                        Spacer(minLength: 8)
+                        if row.undo != nil, !gone {
+                            Button("Undo") {
+                                Task { if await call.undo(row) { await onUndo() } }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
         }
     }
 }

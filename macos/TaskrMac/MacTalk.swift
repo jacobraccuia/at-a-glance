@@ -18,6 +18,9 @@ struct MacTalk: View {
                 Text(name).font(.body.weight(.semibold))
                 Spacer()
                 Button("New") { Task { await newChat() } }
+                Button("Delete") { Task { await deleteChat() } }
+                    .disabled(conversationId == nil || messages.isEmpty)
+                    .help("Delete this chat. Memory stays.")
                 Button("Close") { dismiss() }
             }
             .padding(16)
@@ -139,6 +142,16 @@ struct MacTalk: View {
         if let created: MacConversation = try? await model.api.post("assistant/live/conversation", body: Body(note: nil)) {
             conversationId = created.id
             messages = []
+        }
+    }
+
+    private func deleteChat() async {
+        guard let id = conversationId else { return }
+        do {
+            try await model.api.delete("assistant/live/conversation/\(id)")
+            messages = []
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 

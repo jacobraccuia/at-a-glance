@@ -94,6 +94,111 @@ liveRouter.post("/live/conversation", async (req, res) => {
   res.status(201).json(conversation);
 });
 
+// What Puck changed in this chat since a time: one row per change, with its undo.
+liveRouter.get("/live/conversation/:id/actions", async (req, res) => {
+  const userId = req.session.userId!;
+  const conversation = await prisma.assistantConversation.findFirst({ where: { id: req.params.id, userId } });
+  if (!conversation) return res.status(404).json({ error: "Conversation not found" });
+  const since = typeof req.query.since === "string" ? new Date(req.query.since) : null;
+  const rows = await prisma.assistantMessage.findMany({
+    where: {
+      conversationId: conversation.id,
+      channel: "system",
+      ...(since && !Number.isNaN(since.getTime()) ? { createdAt: { gte: since } } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+  const actions = rows.reverse().flatMap((row) => {
+    const list = Array.isArray(row.actions) ? (row.actions as Array<Record<string, unknown>>) : [];
+    return list.map((action, index) => {
+      const undo = action.undo as { kind?: unknown; taskId?: unknown } | undefined;
+      return {
+        id: `${row.id}-${index}`,
+        summary: typeof action.summary === "string" ? action.summary : row.content,
+        undo:
+          undo && typeof undo.kind === "string" && typeof undo.taskId === "string"
+            ? { kind: undo.kind, taskId: undo.taskId }
+            : null,
+      };
+    });
+  });
+  res.json(actions);
+});
+
+// What I've learned: estimates and buckets taken from their own corrections.
+liveRouter.get("/learned", async (req, res) => {
+  const userId = req.session.userId!;
+  const [estimates, buckets] = await Promise.all([
+    prisma.estimateLesson.findMany({ where: { userId }, orderBy: { updatedAt: "desc" }, take: 50 }),
+    prisma.bucketLesson.findMany({
+      where: { userId, bucket: { archivedAt: null } },
+      orderBy: { updatedAt: "desc" },
+      take: 50,
+      include: { bucket: true },
+    }),
+  ]);
+  res.json([
+    ...estimates.map((row) => ({
+      id: row.id,
+      kind: "estimate",
+      text: `"${row.phrase}" takes about ${row.minutes} min${row.previous ? ` (you corrected ${row.previous})` : ""}`,
+    })),
+    ...buckets.map((row) => ({ id: row.id, kind: "bucket", text: `"${row.phrase}" goes in ${row.bucket.name}` })),
+  ]);
+});
+
+liveRouter.delete("/learned/:kind/:id", async (req, res) => {
+  const userId = req.session.userId!;
+  const where = { id: req.params.id, userId };
+  const removed =
+    req.params.kind === "estimate"
+      ? await prisma.estimateLesson.deleteMany({ where })
+      : req.params.kind === "bucket"
+        ? await prisma.bucketLesson.deleteMany({ where })
+        : { count: 0 };
+  if (!removed.count) return res.status(404).json({ error: "Not found" });
+  res.status(204).end();
+});
+
+liveRouter.delete("/learned", async (req, res) => {
+  const userId = req.session.userId!;
+  await prisma.$transaction([
+    prisma.estimateLesson.deleteMany({ where: { userId } }),
+    prisma.bucketLesson.deleteMany({ where: { userId } }),
+  ]);
+  res.status(204).end();
+});
+
+/** Wipe what was said, keep the row so voice usage still counts toward the budget. */
+async function wipeConversations(userId: string, id?: string) {
+  const owned = await prisma.assistantConversation.findMany({
+    where: { userId, ...(id ? { id } : {}) },
+    select: { id: true },
+  });
+  const ids = owned.map((row) => row.id);
+  if (ids.length === 0) return 0;
+  await prisma.$transaction([
+    prisma.assistantMessage.deleteMany({ where: { conversationId: { in: ids } } }),
+    prisma.conversationSummary.deleteMany({ where: { conversationId: { in: ids } } }),
+    prisma.assistantConversation.updateMany({ where: { id: { in: ids } }, data: { title: null, summary: null } }),
+  ]);
+  return ids.length;
+}
+
+// Delete one chat's transcript. Memory is separate (DELETE /memory).
+liveRouter.delete("/live/conversation/:id", async (req, res) => {
+  const wiped = await wipeConversations(req.session.userId!, req.params.id);
+  if (!wiped) return res.status(404).json({ error: "Conversation not found" });
+  res.status(204).end();
+});
+
+// Delete every chat transcript. Memory is separate (DELETE /memory).
+liveRouter.delete("/live/conversations", async (req, res) => {
+  await wipeConversations(req.session.userId!);
+  res.status(204).end();
+});
+
 const textSchema = z.object({
   text: z.string().min(1).max(4000),
   conversationId: z.string().uuid().optional(),

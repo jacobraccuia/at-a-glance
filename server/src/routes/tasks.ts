@@ -5,6 +5,7 @@ import { requireAuth } from "../middleware/requireAuth.js";
 import { logTaskEvent } from "../lib/taskEvents.js";
 import { ensureDefaultBucket } from "../lib/defaultBucket.js";
 import { listBucketLessons, matchLesson, rememberBucketChoice } from "../lib/assistant/bucketLessons.js";
+import { rememberEstimate } from "../lib/assistant/estimateLessons.js";
 import { attachRepeatRule, materializeRange, OCCURRENCE_HORIZON_DAYS, ruleInput, topUpOccurrences } from "../lib/tasks/repeat.js";
 import { captureRepeat, describeRepeat, stripRepeatPhrase } from "../lib/repeatPhrase.js";
 import {
@@ -560,6 +561,10 @@ tasksRouter.patch("/:id", async (req, res) => {
   }
 
   const updated = await prisma.task.update({ where: { id: task.id }, data });
+  const nextEstimate = parsed.data.estimateMinutes;
+  if (typeof nextEstimate === "number" && nextEstimate > 0 && nextEstimate !== task.estimateMinutes) {
+    await rememberEstimate(userId, updated.title, nextEstimate, task.estimateMinutes);
+  }
   if ("recurrence" in parsed.data) {
     await applyRecurrence(task.id, parsed.data.recurrence ?? null, task.recurrenceRuleId);
   }

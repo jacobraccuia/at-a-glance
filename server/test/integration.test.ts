@@ -582,6 +582,35 @@ describe("Phase 1 core flows", () => {
     expect(tasks.body.find((task: { title: string }) => /write a book/i.test(task.title))).toBeFalsy();
   });
 
+  it("lists Puck's actions with undo, forgets lessons, and deletes chats", async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: testEmail } });
+    const conversation = await agent.get("/api/assistant/live/conversation");
+    const id = conversation.body.id as string;
+    const made = await executeTool(user.id, "create_task", JSON.stringify({ title: "Book the rehearsal room" }));
+    await prisma.assistantMessage.create({
+      data: { conversationId: id, role: "assistant", channel: "system", content: made.summary, actions: [made] as object[] },
+    });
+    await prisma.assistantMessage.create({ data: { conversationId: id, role: "user", channel: "text", content: "book the room" } });
+
+    const actions = await agent.get(`/api/assistant/live/conversation/${id}/actions`);
+    expect(actions.status).toBe(200);
+    const row = actions.body.find((item: { summary: string }) => /rehearsal room/.test(item.summary));
+    expect(row.undo).toEqual({ kind: "create", taskId: made.taskId });
+    const undone = await agent.post("/api/assistant/undo").send(row.undo);
+    expect(undone.status).toBe(200);
+    expect(undone.body.task.status).toBe("dropped");
+
+    await executeTool(user.id, "update_task", JSON.stringify({ taskId: made.taskId, estimateMinutes: 90 }));
+    const learned = await agent.get("/api/assistant/learned");
+    const lesson = learned.body.find((item: { kind: string }) => item.kind === "estimate");
+    expect(lesson.text).toMatch(/90 min/);
+    expect((await agent.delete(`/api/assistant/learned/estimate/${lesson.id}`)).status).toBe(204);
+
+    expect((await agent.delete("/api/assistant/live/conversations")).status).toBe(204);
+    expect(await prisma.assistantMessage.count({ where: { conversationId: id } })).toBe(0);
+    expect(await prisma.assistantConversation.count({ where: { id } })).toBe(1);
+  });
+
   it("runs live tools through the shared task service", async () => {
     const user = await prisma.user.findUniqueOrThrow({ where: { email: testEmail } });
     const idea = await executeTool(user.id, "create_task", JSON.stringify({ title: "Maybe I should write a book someday" }));

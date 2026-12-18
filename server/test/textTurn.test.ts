@@ -115,4 +115,35 @@ describe("Puck's task tools", () => {
     expect(done.ok).toBe(true);
     expect(JSON.stringify(done.tasks)).toMatch(/File the quarterly taxes/);
   });
+
+  it("learns a corrected estimate and starts similar tasks from it", async () => {
+    const made = await executeTool(userId, "create_task", JSON.stringify({ title: "Edit the podcast episode" }));
+    const fixed = await executeTool(userId, "update_task", JSON.stringify({ taskId: made.taskId, estimateMinutes: 180 }));
+    expect(fixed.summary).toMatch(/180 minutes/);
+    const next = await executeTool(userId, "create_task", JSON.stringify({ title: "Edit the next podcast episode" }));
+    const task = await prisma.task.findUniqueOrThrow({ where: { id: next.taskId! } });
+    expect(task.estimateMinutes).toBe(180);
+    expect(task.estimateConfidence).toBe("low");
+    const told = await executeTool(userId, "create_task", JSON.stringify({ title: "Edit the bonus podcast episode", estimateMinutes: 20 }));
+    const explicit = await prisma.task.findUniqueOrThrow({ where: { id: told.taskId! } });
+    expect(explicit.estimateMinutes).toBe(20);
+  });
+
+  it("sets real preferences and saves the rest honestly", async () => {
+    const hidden = await executeTool(userId, "set_preference", JSON.stringify({ setting: "hide_work", value: "on" }));
+    expect(hidden.ok).toBe(true);
+    const prefs = await prisma.userPreferences.findUniqueOrThrow({ where: { userId } });
+    expect(prefs.hideWork).toBe(true);
+    const wins = await executeTool(userId, "set_preference", JSON.stringify({ setting: "easy_win_minutes", value: "20" }));
+    expect(wins.ok).toBe(true);
+    expect((await prisma.userPreferences.findUniqueOrThrow({ where: { userId } })).winMinutes).toBe(15);
+    const other = await executeTool(
+      userId,
+      "set_preference",
+      JSON.stringify({ setting: "other", value: "Don't remind me about personal tasks during work meetings" }),
+    );
+    expect(other.summary).toMatch(/not|no setting/i);
+    const memory = await prisma.personalMemory.findFirst({ where: { userId, kind: "preference" } });
+    expect(memory?.text).toMatch(/work meetings/);
+  });
 });
