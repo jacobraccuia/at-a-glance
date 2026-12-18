@@ -19,6 +19,7 @@ import { evidenceForViewer, isMe, isUsersAction } from "../../lib/integrations/p
 import { identityNamesFor } from "../../lib/integrations/identity.js";
 import { KRISP_KEEP_FROM } from "../../lib/timezone.js";
 import { MAX_DEFAULT_DUE_DAYS } from "../../lib/integrations/taskDefaults.js";
+import { enqueueSourceJob } from "../../lib/integrations/queue.js";
 
 export const connectionsRouter = Router();
 connectionsRouter.use(requireAuth);
@@ -408,6 +409,21 @@ connectionsRouter.post("/meeting-review/:sourceId/dismiss", async (req, res) => 
   const ok = await dismissMeetingLine({ userId: req.session.userId!, sourceId: req.params.sourceId, ...parsed.data });
   if (!ok) return res.status(404).json({ error: "Not found" });
   res.json({ ok: true });
+});
+
+/**
+ * Re-scan a meeting: read it again with the current extractor. New follow-ups, maybes and notes
+ * replace the old lists; anything already a task is skipped. Costs one extraction.
+ */
+connectionsRouter.post("/meeting-review/:sourceId/rescan", async (req, res) => {
+  const source = await prisma.sourceRecord.findFirst({
+    where: { id: req.params.sourceId, connection: { userId: req.session.userId! }, exclusionState: null },
+    select: { id: true, connectionId: true },
+  });
+  if (!source) return res.status(404).json({ error: "Not found" });
+  const job = await enqueueSourceJob({ connectionId: source.connectionId, sourceId: source.id });
+  await prisma.sourceRecord.update({ where: { id: source.id }, data: { reviewedAt: null } });
+  res.status(202).json({ ok: true, jobId: job.id });
 });
 
 /** Hide a meeting: its maybes and notes leave Pending. Notes stay saved on the meeting. */

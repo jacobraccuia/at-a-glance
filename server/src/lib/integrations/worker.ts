@@ -268,6 +268,11 @@ async function processJob(job: Claimed) {
     }
 
     const sourceText = `${content.notesText}\n${content.transcriptText}`;
+    // On a re-scan, maybes that already became tasks stay gone.
+    const maybes: string[] = [];
+    for (const line of extracted.data.maybes ?? []) {
+      if (!(await taskAlreadyTracked(connection.userId, line))) maybes.push(line);
+    }
     let createdForNotice = 0;
 
     for (const raw of extracted.data.candidates) {
@@ -335,7 +340,7 @@ async function processJob(job: Claimed) {
         // Non-task mentions stay with the meeting instead of the review queue.
         meetingNotes: extracted.data.notes?.length ? extracted.data.notes : Prisma.DbNull,
         // Possible tasks wait under the meeting's name in Pending until the person adds or dismisses them.
-        meetingMaybes: extracted.data.maybes?.length ? extracted.data.maybes : Prisma.DbNull,
+        meetingMaybes: maybes.length ? maybes : Prisma.DbNull,
         startedAt: content.startedAt ? new Date(content.startedAt) : null,
         sourceLink: null,
       },
