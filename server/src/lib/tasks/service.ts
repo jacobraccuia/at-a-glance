@@ -320,7 +320,8 @@ export async function createAssistantTask(
     const match = buckets.find((b) => b.name.toLowerCase() === input.bucketName!.toLowerCase());
     if (match) bucketId = match.id;
   }
-  const learned = matchLesson(title, lessons);
+  // A bucket they named wins over one learned from past moves.
+  const learned = input.bucketName && bucketId !== home.id ? null : matchLesson(title, lessons);
   if (learned) {
     const match = buckets.find((b) => b.name.toLowerCase() === learned.toLowerCase());
     if (match) bucketId = match.id;
@@ -446,14 +447,22 @@ export async function easyWinsForAssistant(userId: string, minutes: number, buck
   return { ok: true, summary, tasks: wins };
 }
 
-export async function resolveOwnedTask(userId: string, taskId: string | undefined, query: string | undefined) {
+/** "open" for edits and Done, "closed" for reopen: an old finished "Buy milk" must not block the new one. */
+export async function resolveOwnedTask(
+  userId: string,
+  taskId: string | undefined,
+  query: string | undefined,
+  scope: "open" | "closed" | "any" = "any",
+) {
   if (taskId) {
     const task = await ownedTask(userId, taskId);
     return task;
   }
   if (!query) return null;
+  const statuses: Task["status"][] =
+    scope === "open" ? ["captured", "active"] : scope === "closed" ? ["completed", "dropped"] : ["captured", "active", "completed", "dropped"];
   const tasks = await prisma.task.findMany({
-    where: { userId, status: { in: ["captured", "active", "completed", "dropped"] } },
+    where: { userId, status: { in: statuses } },
     orderBy: { updatedAt: "desc" },
     take: 80,
   });

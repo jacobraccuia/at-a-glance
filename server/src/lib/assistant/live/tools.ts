@@ -81,6 +81,13 @@ export interface ToolOutcome {
   confirmation_required?: boolean;
   confirmationToken?: string;
   tasks?: unknown;
+  taskId?: string;
+  undo?: { kind: string; taskId: string };
+}
+
+/** Pass the changed task and its undo through, so the chat can offer one-tap undo. */
+function done(result: { summary: string; taskId: string; undo?: { kind: string; taskId: string } }): ToolOutcome {
+  return { ok: true, summary: result.summary, changed: true, taskId: result.taskId, undo: result.undo };
 }
 
 export async function executeTool(userId: string, name: string, argsJson: string): Promise<ToolOutcome> {
@@ -102,13 +109,32 @@ export async function executeTool(userId: string, name: string, argsJson: string
         return { ok: true, summary: result.summary, changed: false, tasks: result.tasks };
       }
       case "get_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "any");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         return {
           ok: true,
           summary: task.title,
           changed: false,
           tasks: [{ id: task.id, title: task.title, status: task.status, notes: task.notes, estimateMinutes: task.estimateMinutes }],
+        };
+      }
+      case "list_done": {
+        const since = typeof args.since === "string" ? new Date(args.since) : null;
+        const from = since && !Number.isNaN(since.getTime()) ? since : new Date(Date.now() - 7 * 86_400_000);
+        const rows = await prisma.task.findMany({
+          where: { userId, status: "completed", completedAt: { gte: from } },
+          orderBy: { completedAt: "desc" },
+          take: 60,
+          select: { id: true, title: true, completedAt: true },
+        });
+        const occurrences = await prisma.taskOccurrence.count({
+          where: { task: { userId }, status: "completed", completedAt: { gte: from } },
+        });
+        return {
+          ok: true,
+          summary: `${rows.length} tasks finished since ${from.toISOString().slice(0, 10)}, plus ${occurrences} repeating check-offs.`,
+          changed: false,
+          tasks: rows.map((row) => ({ id: row.id, title: row.title, completedOn: row.completedAt?.toISOString().slice(0, 10) })),
         };
       }
       case "list_easy_wins": {
@@ -136,7 +162,7 @@ export async function executeTool(userId: string, name: string, argsJson: string
           timeMinutes: typeof args.timeMinutes === "number" ? args.timeMinutes : null,
         });
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done({ ...result, undo: { kind: "create", taskId: result.taskId } });
       }
       case "file_feature": {
         const title = str(args.title) ?? "";
@@ -144,10 +170,17 @@ export async function executeTool(userId: string, name: string, argsJson: string
         const detail = str(args.detail);
         const saved = await saveFeedback(userId, detail ? `${title}\n${detail}` : title);
         if (!saved) return { ok: false, summary: "Feedback needs a few words.", changed: false };
-        return { ok: true, summary: `Saved in Feedback: "${title}". It waits there until you start it.`, changed: false };
+        const building = saved.status === "queued" || saved.status === "running";
+        return {
+          ok: true,
+          summary: building
+            ? `Saved in Feedback: "${title}". Build automatically is on, so the build has started.`
+            : `Saved in Feedback: "${title}". It waits there until you start it.`,
+          changed: false,
+        };
       }
       case "update_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const result = await updateTaskFields(userId, task.id, {
           title: str(args.title),
@@ -158,44 +191,44 @@ export async function executeTool(userId: string, name: string, argsJson: string
           waitingOn: args.waitingOn === null ? null : str(args.waitingOn),
         });
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       case "complete_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const result = await completeTask(userId, task.id, "occurrence");
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       case "reopen_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "closed");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const result = await reopenTask(userId, task.id);
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       case "reschedule_task": {
-        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+        const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
         if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
         const when = horizon(args.horizon);
         if (when) {
           const result = await setHorizon(userId, task.id, when);
           if (!result.ok) return { ok: false, summary: result.error, changed: false };
-          return { ok: true, summary: result.summary, changed: true };
+          return done(result);
         }
         if (typeof args.until === "string") {
           const until = new Date(args.until);
           if (Number.isNaN(until.getTime())) return { ok: false, summary: "That time was not usable.", changed: false };
           const result = await snoozeTask(userId, task.id, until);
           if (!result.ok) return { ok: false, summary: result.error, changed: false };
-          return { ok: true, summary: result.summary, changed: true };
+          return done(result);
         }
         return { ok: false, summary: "Say today, tomorrow, next week, later, or a time.", changed: false };
       }
       case "drop_task": {
         const token = str(args.confirmationToken);
         if (!token) {
-          const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query));
+          const task = await resolveOwnedTask(userId, str(args.taskId), str(args.query), "open");
           if (!task) return { ok: false, summary: "Couldn't tell which task you meant.", changed: false };
           const issued = issueDropToken(userId, task.id);
           return {
@@ -210,7 +243,7 @@ export async function executeTool(userId: string, name: string, argsJson: string
         if (!taskId) return { ok: false, summary: "That confirmation expired. Ask again before removing anything.", changed: false };
         const result = await dropTask(userId, taskId);
         if (!result.ok) return { ok: false, summary: result.error, changed: false };
-        return { ok: true, summary: result.summary, changed: true };
+        return done(result);
       }
       default:
         return { ok: false, summary: "That action is not available.", changed: false };
@@ -259,6 +292,9 @@ export const LIVE_TOOLS = [
   fn("get_task", "Read one task by id or by a title query.", {
     taskId: { type: "string" },
     query: { type: "string" },
+  }),
+  fn("list_done", "What they actually finished since a date. Use for 'what did I get done this week/month'. Only cite tasks this returns.", {
+    since: { type: "string", description: "ISO date, such as the first of the month. Defaults to 7 days ago." },
   }),
   fn("list_easy_wins", "Only when asked for a short window. Tasks with a fitting estimate or effort. A blank estimate is not short.", {
     minutes: { type: "integer" },

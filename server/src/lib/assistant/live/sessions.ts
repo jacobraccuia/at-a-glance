@@ -18,6 +18,8 @@ import { LiveSideband, sidebandFor } from "./sideband.js";
 const LIVE_URL = "https://api.openai.com/v1/live/sessions";
 const BACKEND_MODEL = "gpt-6-luna";
 const TEXT_HISTORY = 30;
+/** Typed messages (both sides) between summaries. */
+const SUMMARY_EVERY = 10;
 
 /** Typed chat is read, not heard, and the apps show it as plain text. */
 const TYPED_CHANNEL = [
@@ -198,12 +200,9 @@ export async function closeLiveSession(userId: string, providerSessionId: string
   return row;
 }
 
-export async function summarizeConversation(conversationId: string, userId: string) {
-  const messages = await prisma.assistantMessage.findMany({
-    where: { conversationId },
-    orderBy: { createdAt: "asc" },
-    take: 40,
-  });
+export async function summarizeConversation(conversationId: string, userId: string, options: { ended?: boolean } = {}) {
+  // The newest 40, so a long conversation is summarized by where it ended up.
+  const messages = await recentMessages(conversationId, 40);
   if (messages.length === 0) return;
   const transcript = messages.map((message) => `${message.role}: ${message.content}`).join("\n").slice(0, 8000);
   let parsed: {
@@ -254,7 +253,7 @@ export async function summarizeConversation(conversationId: string, userId: stri
     data: {
       title: parsed.title?.slice(0, 120) || undefined,
       summary: carry.slice(0, 1000) || parsed.decisions?.slice(0, 1000) || undefined,
-      endedAt: new Date(),
+      endedAt: options.ended === false ? undefined : new Date(),
     },
   });
   if (Array.isArray(parsed.memories)) await saveMemories(userId, parsed.memories);
@@ -294,6 +293,9 @@ export async function textTurn(userId: string, text: string, conversationId?: st
       focus: prefs.assistantFocus,
       mode,
     }),
+    // Voice gets the personality on the live model; typed chat has only this model, so give it here.
+    personality.instructions,
+    `Verbosity: ${personality.verbosity}. Humor: ${personality.humor}. Warmth: ${personality.warmth}. Directness: ${personality.directness}. Follow-up questions: ${personality.followUp}.`,
     TYPED_CHANNEL,
     today ? `Today's list right now (use list_tasks for other days):\n${todaySnapshot(today.tasks)}` : "",
   ]
@@ -357,6 +359,12 @@ export async function textTurn(userId: string, text: string, conversationId?: st
     where: { id: conversation.id },
     data: { updatedAt: new Date(), personalityId: personality.id },
   });
+  // Voice calls are summarized when they hang up. Typed chat has no hang-up, so
+  // summarize every few turns: that is what feeds memory and "Last conversation".
+  const count = await prisma.assistantMessage.count({ where: { conversationId: conversation.id, channel: "text" } });
+  if (count % SUMMARY_EVERY === 0) {
+    void summarizeConversation(conversation.id, userId, { ended: false }).catch((error) => console.error("typed summary failed", error));
+  }
   return { conversationId: conversation.id, message, tasksChanged, executed };
 }
 

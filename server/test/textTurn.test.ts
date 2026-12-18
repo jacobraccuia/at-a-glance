@@ -1,11 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: Array<Record<string, unknown>> = [];
+const summaries: Array<Record<string, unknown>> = [];
 const replies: Array<{ id: string; outputText: string; calls: Array<{ callId: string; name: string; arguments: string }> }> = [];
 
 vi.mock("../src/lib/assistant/live/openaiHttp.js", () => ({
   liveKey: () => "test-key",
   createResponse: vi.fn(async (body: Record<string, unknown>) => {
+    if (!body.tools) {
+      summaries.push(body);
+      return { id: "s", outputText: '{"title":"Chat","carryForward":"Talked about milk.","memories":[]}', calls: [], inputTokens: 0, outputTokens: 0 };
+    }
     calls.push(body);
     const next = replies.shift() ?? { id: `r${calls.length}`, outputText: "Okay.", calls: [] };
     return { ...next, inputTokens: 0, outputTokens: 0 };
@@ -14,6 +19,8 @@ vi.mock("../src/lib/assistant/live/openaiHttp.js", () => ({
 
 const { prisma } = await import("../src/db/client.js");
 const { textTurn } = await import("../src/lib/assistant/live/sessions.js");
+const { executeTool } = await import("../src/lib/assistant/live/tools.js");
+const { rememberBucketChoice } = await import("../src/lib/assistant/bucketLessons.js");
 
 const email = `textturn-${Date.now()}@example.com`;
 let userId = "";
@@ -44,6 +51,10 @@ describe("typed chat with the assistant", () => {
     const input = last.input as Array<{ role: string; content: string }>;
     expect(input[input.length - 1]).toEqual({ role: "user", content: "message number 10" });
     expect(input.some((row) => row.content === "message number 1")).toBe(true);
+    // Typed chat has no hang-up, so it is summarized along the way.
+    await vi.waitFor(() => expect(summaries.length).toBe(2));
+    const summarized = String((summaries[summaries.length - 1].input as Array<{ content: string }>)[0].content);
+    expect(summarized).toMatch(/message number 10/);
   });
 
   it("keeps instructions and tools on the round after a tool call", async () => {
@@ -64,5 +75,44 @@ describe("typed chat with the assistant", () => {
     const again = await textTurn(userId, "what's on today?");
     expect(String(calls[2].instructions)).toMatch(/Buy oat milk/);
     expect(again.executed).toEqual([]);
+  });
+
+  it("gives typed chat the chosen personality", async () => {
+    await textTurn(userId, "hi");
+    expect(String(calls[0].instructions)).toMatch(/You are Puck/);
+  });
+});
+
+describe("Puck's task tools", () => {
+  it("completes the open task when an old finished one has the same name", async () => {
+    const first = await executeTool(userId, "create_task", JSON.stringify({ title: "Return the library book" }));
+    await executeTool(userId, "complete_task", JSON.stringify({ taskId: first.taskId }));
+    const second = await executeTool(userId, "create_task", JSON.stringify({ title: "Return the library book" }));
+    const done = await executeTool(userId, "complete_task", JSON.stringify({ query: "Return the library book" }));
+    expect(done.ok).toBe(true);
+    expect(done.taskId).toBe(second.taskId);
+    expect(done.undo).toEqual({ kind: "complete", taskId: second.taskId });
+
+    const reopened = await executeTool(userId, "reopen_task", JSON.stringify({ query: "Return the library book" }));
+    expect(reopened.ok).toBe(false); // two finished ones now: ask, don't guess
+  });
+
+  it("puts a task in the bucket they named, over a learned bucket", async () => {
+    const work = await prisma.bucket.create({ data: { userId, name: "Work" } });
+    const house = await prisma.bucket.create({ data: { userId, name: "House" } });
+    await rememberBucketChoice(userId, "Call the plumber", work.id);
+    const made = await executeTool(userId, "create_task", JSON.stringify({ title: "Call the plumber", bucketName: "House" }));
+    const task = await prisma.task.findUniqueOrThrow({ where: { id: made.taskId! } });
+    expect(task.bucketId).toBe(house.id);
+    expect(made.undo).toEqual({ kind: "create", taskId: made.taskId });
+  });
+
+  it("lists what was actually finished since a date", async () => {
+    const made = await executeTool(userId, "create_task", JSON.stringify({ title: "File the quarterly taxes" }));
+    await executeTool(userId, "complete_task", JSON.stringify({ taskId: made.taskId }));
+    const since = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const done = await executeTool(userId, "list_done", JSON.stringify({ since }));
+    expect(done.ok).toBe(true);
+    expect(JSON.stringify(done.tasks)).toMatch(/File the quarterly taxes/);
   });
 });
