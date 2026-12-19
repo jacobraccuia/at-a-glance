@@ -96,6 +96,10 @@ struct MacBoard: View {
                 } label: {
                     menuLabel(model.list.label)
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 Spacer()
                 Menu {
                     Button("All buckets") { model.bucketSpot = "" }
@@ -115,6 +119,10 @@ struct MacBoard: View {
                 } label: {
                     menuLabel(bucketLabel, dot: selectedBucketColor)
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
             .onChange(of: model.list) { _, _ in Task { await model.reload() } }
             .onChange(of: model.bucketSpot) { _, _ in Task { await model.reload() } }
@@ -657,10 +665,15 @@ struct MacBoard: View {
             if let dot {
                 Circle().fill(dot).frame(width: 8, height: 8)
             }
-            // Menu already draws one caret — don't add another.
-            Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+            // Plain text and a small caret, like the phone, instead of a big menu button.
+            Text(title).font(.system(size: 15, weight: .medium)).lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(palette.accent)
         }
         .foregroundStyle(palette.ink)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     private func icon(_ symbol: String, _ help: String, on: Bool = false, action: @escaping () -> Void) -> some View {
