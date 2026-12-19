@@ -570,9 +570,9 @@ struct MacPendingSheet: View {
                 Text("Nothing waiting.").foregroundStyle(palette.muted)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 22) {
                     ForEach(MacPendingMeeting.byDay(meetings), id: \.id) { day in
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 10) {
                             Text(day.label)
                                 .font(.callout.weight(.medium))
                                 .foregroundStyle(palette.muted)
@@ -589,8 +589,9 @@ struct MacPendingSheet: View {
     }
 
     @ViewBuilder private func meetingSection(_ meeting: MacPendingMeeting) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        // One card per meeting: a header strip, then its follow-ups, maybes and notes inside.
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
                 if let time = meeting.timeLabel {
                     Text(time)
                         .font(.callout)
@@ -605,7 +606,7 @@ struct MacPendingSheet: View {
                         .font(.caption)
                         .foregroundStyle(palette.muted)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 if let sourceId = meeting.sourceId {
                     if rescanning.contains(sourceId) {
                         ProgressView().controlSize(.small)
@@ -616,40 +617,49 @@ struct MacPendingSheet: View {
                             .help("Read this meeting again for follow-ups, maybes and notes")
                     }
                     if !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
-                        Button("Hide meeting") { Task { await finish(sourceId) } }
+                        Button("Hide") { Task { await finish(sourceId) } }
                             .buttonStyle(.link)
                             .font(.caption)
+                            .help("Hide this meeting from Pending. Its notes stay saved.")
                     }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.ink.opacity(0.04))
+
             if let sourceId = meeting.sourceId, rescanning.contains(sourceId) {
                 Text("Reading this meeting again. New items show here in about a minute.")
                     .font(.caption)
                     .foregroundStyle(palette.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
             }
 
-            ForEach(meeting.candidates) { candidate in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(candidate.publishedPreview.title).font(.body.weight(.medium))
-                    MacFollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
-                    if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
-                        Text(next).font(.caption).foregroundStyle(palette.muted)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(meeting.candidates.enumerated()), id: \.element.id) { index, candidate in
+                    if index > 0 { Divider().padding(.vertical, 10) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(candidate.publishedPreview.title)
+                            .font(.body.weight(.medium))
+                        MacFollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
+                        if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
+                            Text(next)
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
+                        }
+                        MacReviewActions(addLabel: "Add") { action in Task { await decide(candidate.id, action) } }
                     }
-                    MacReviewActions(addLabel: "Add") { action in Task { await decide(candidate.id, action) } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border))
-            }
 
-            if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
+                if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty {
+                    if !meeting.candidates.isEmpty { Divider().padding(.vertical, 10) }
                     Text("MAYBE")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(palette.muted)
-                        .padding(.bottom, 4)
+                        .padding(.bottom, 2)
                     ForEach(meeting.maybes, id: \.self) { line in
                         MacMeetingLineRow(text: line, add: {
                             Task { await addLine(sourceId, kind: "maybe", line) }
@@ -658,16 +668,10 @@ struct MacPendingSheet: View {
                         })
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.surface.opacity(0.6))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-            }
 
-            if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    // The whole row opens the notes, not just the small arrow.
+                if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
+                    if !meeting.candidates.isEmpty || !meeting.maybes.isEmpty { Divider().padding(.vertical, 10) }
+                    // The whole row opens or closes the notes.
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) {
                             if flippedNotes.contains(sourceId) { flippedNotes.remove(sourceId) } else { flippedNotes.insert(sourceId) }
@@ -682,7 +686,7 @@ struct MacPendingSheet: View {
                             Spacer()
                         }
                         .foregroundStyle(palette.muted)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
@@ -697,7 +701,12 @@ struct MacPendingSheet: View {
                     }
                 }
             }
+            .padding(12)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border))
     }
 
     private func showsNotes(_ sourceId: String) -> Bool {

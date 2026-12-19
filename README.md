@@ -63,7 +63,7 @@ for, who was in the meeting, and the meeting day. Add puts that follow-up
 in **Work** and **Later**, not on Today. Pending groups everything under the meeting
 it came from: likely follow-ups first, then **Maybe** (things that might be
 your task) and the meeting's notes, each one tap to add. Notes show open;
-**Collapse notes** folds them all. **Hide meeting** clears a meeting's maybes
+**Collapse notes** folds them all. **Hide** clears a meeting's maybes
 and notes from Pending; notes stay on the meeting. **Re-scan** reads a
 meeting again with the current extractor (one extraction's cost) and
 refreshes its follow-ups, maybes and notes; things already added are skipped. See `docs/krisp.md`. Legacy
