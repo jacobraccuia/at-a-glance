@@ -603,7 +603,7 @@ struct PendingFollowUpsSheet: View {
                             .foregroundStyle(palette.muted)
                     }
                     ForEach(PendingMeeting.byDay(meetings), id: \.id) { day in
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 10) {
                             Text(day.label)
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(palette.muted)
@@ -639,8 +639,9 @@ struct PendingFollowUpsSheet: View {
     }
 
     @ViewBuilder private func meetingSection(_ meeting: PendingMeeting) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        // One card per meeting: a header strip, then its follow-ups, maybes and notes inside.
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
                 if let time = meeting.timeLabel {
                     Text(time)
                         .font(.subheadline)
@@ -655,7 +656,7 @@ struct PendingFollowUpsSheet: View {
                         .font(.caption)
                         .foregroundStyle(palette.muted)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 if let sourceId = meeting.sourceId {
                     if rescanning.contains(sourceId) {
                         ProgressView().controlSize(.small)
@@ -670,48 +671,54 @@ struct PendingFollowUpsSheet: View {
                         .accessibilityLabel("Re-scan meeting")
                     }
                     if !meeting.maybes.isEmpty || !meeting.notes.isEmpty {
-                        Button("Hide meeting") { Task { await finish(sourceId) } }
+                        Button("Hide") { Task { await finish(sourceId) } }
                             .font(.caption.weight(.medium))
                             .foregroundStyle(palette.muted)
+                            .accessibilityLabel("Hide meeting")
                     }
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.ink.opacity(0.04))
+
             if let sourceId = meeting.sourceId, rescanning.contains(sourceId) {
                 Text("Reading this meeting again. New items show here in about a minute.")
                     .font(.caption)
                     .foregroundStyle(palette.muted)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
             }
 
-            ForEach(meeting.candidates) { candidate in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(candidate.publishedPreview.title)
-                        .font(.body.weight(.medium))
-                    FollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
-                    if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
-                        Text(next)
-                            .font(.subheadline)
-                            .foregroundStyle(palette.muted)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(meeting.candidates.enumerated()), id: \.element.id) { index, candidate in
+                    if index > 0 { Divider().padding(.vertical, 10) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(candidate.publishedPreview.title)
+                            .font(.body.weight(.medium))
+                        FollowUpContext(candidate: candidate, me: model.user?.displayName, showSource: false)
+                        if let next = candidate.publishedPreview.nextStep, !next.isEmpty {
+                            Text(next)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.muted)
+                        }
+                        if let quote = candidate.evidence?.quote, !quote.isEmpty {
+                            Text(quote)
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
+                        }
+                        CandidateActions { action in Task { await decide(candidate.id, action) } }
                     }
-                    if let quote = candidate.evidence?.quote, !quote.isEmpty {
-                        Text(quote)
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
-                    }
-                    CandidateActions { action in Task { await decide(candidate.id, action) } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border))
-            }
 
-            if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
+                if let sourceId = meeting.sourceId, !meeting.maybes.isEmpty {
+                    if !meeting.candidates.isEmpty { Divider().padding(.vertical, 10) }
                     Text("MAYBE")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(palette.muted)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, 2)
                     ForEach(meeting.maybes, id: \.self) { line in
                         MeetingLineRow(text: line, add: {
                             Task { await addLine(sourceId, kind: "maybe", line) }
@@ -720,15 +727,9 @@ struct PendingFollowUpsSheet: View {
                         })
                     }
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.surface.opacity(0.6))
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-            }
 
-            if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
+                if let sourceId = meeting.sourceId, !meeting.notes.isEmpty {
+                    if !meeting.candidates.isEmpty || !meeting.maybes.isEmpty { Divider().padding(.vertical, 10) }
                     // The whole row opens or closes the notes.
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) {
@@ -744,7 +745,7 @@ struct PendingFollowUpsSheet: View {
                             Spacer()
                         }
                         .foregroundStyle(palette.muted)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
@@ -759,7 +760,12 @@ struct PendingFollowUpsSheet: View {
                     }
                 }
             }
+            .padding(14)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border))
     }
 
     private func showsNotes(_ sourceId: String) -> Bool {
